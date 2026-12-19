@@ -6,6 +6,17 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.4',
+    items: [
+      'Each saved run on the History page now has a "Summary" button. It shows what happened that day without opening the run.',
+      'The summary lists every wave with the pad you typed, and each route in it with its driver.',
+      'For each route it shows if the sheet was emailed, sent another way, did not send (and why), or was not sent at all, with the time.',
+      'It also shows the pad that was on the email when it went out. If you changed the pad after sending, it is shown in red so you can tell which drivers got the old pad.',
+      'It lists problems from that day too, like pages the app could not read, routes with no page, waves with no pad, and people who did not get a route sheet.',
+      'From now on the app also remembers emails that failed to send, so they show in the summary. Runs saved before this update show what was sent, but not the pad on each email or failed sends.',
+    ],
+  },
+  {
     version: '1.5.3',
     items: [
       'Before "Email all" sends anything, a new "Check the pads before sending" window lists every wave with its pad in a big blue box. Press "Change pads" to fix one, or "Pads are right" to send.',

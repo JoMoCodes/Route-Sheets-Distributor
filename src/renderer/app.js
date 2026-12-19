@@ -22,7 +22,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---------- state ----------
 let S = null;
-const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
+const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
 
 const STATE_INFO = {
   ready: { label: 'Ready to send', tone: 'green' },
@@ -671,14 +671,78 @@ function viewHistory() {
     o.problem ? h('div', { class: 'callout warn', style: 'margin-bottom:12px' }, h('div', {}, o.problem), h('button', { class: 'btn small', onclick: changeOutputFolder }, 'Choose another folder')) : null,
     h('div', { class: 'panel table-wrap' }, S.runs.length ? h('table', { class: 'data' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Run'), h('th', { class: 'num' }, 'Route sheets'), h('th', { class: 'num' }, 'Routes'), h('th', {}, 'Last changed'), h('th', {}, ''))),
-      h('tbody', {}, S.runs.map((r) => h('tr', {},
+      h('tbody', {}, S.runs.map((r) => [h('tr', {},
         h('td', {}, h('b', {}, r.label), r.id === S.run.id ? h('span', { style: 'margin-left:8px' }, badge('Open', 'blue')) : null),
         h('td', { class: 'num' }, r.sheets),
         h('td', { class: 'num' }, r.routes),
         h('td', {}, fmtDateTime(r.updatedAt)),
         h('td', { class: 'toolbar', style: 'justify-content:flex-end' },
+          h('button', { class: 'btn small', 'aria-expanded': String(ui.summaryId === r.id), onclick: () => toggleSummary(r.id) }, ui.summaryId === r.id ? 'Hide summary' : 'Summary'),
           h('button', { class: 'btn small', disabled: r.id === S.run.id, onclick: () => call('loadRun', r.id).then(() => go('distribute')) }, 'Open'),
-          h('button', { class: 'btn small danger', onclick: () => call('deleteRun', r.id) }, 'Delete')))))) : h('div', { class: 'empty' }, 'No saved runs yet.')));
+          h('button', { class: 'btn small danger', onclick: () => call('deleteRun', r.id) }, 'Delete'))),
+      ui.summaryId === r.id ? h('tr', { class: 'summary-row' }, h('td', { colSpan: 5 }, runSummaryView(ui.summary))) : null]))) : h('div', { class: 'empty' }, 'No saved runs yet.')));
+}
+
+/** Opens (or closes) the summary under a saved run. It is fetched fresh each time it opens. */
+async function toggleSummary(id) {
+  if (ui.summaryId === id) {
+    ui.summaryId = null;
+    ui.summary = null;
+    return render();
+  }
+  ui.summaryId = id;
+  ui.summary = null;
+  render();
+  const r = await call('runSummary', id);
+  if (ui.summaryId !== id) return;
+  if (r.ok) ui.summary = r.result;
+  else ui.summaryId = null;
+  render();
+}
+
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '');
+
+function runSummaryView(sum) {
+  if (!sum) return h('div', { class: 'run-summary muted' }, 'Loading summary…');
+  const c = sum.counts;
+  const stat = (n, label, tone) => h('div', { class: `sum-stat ${tone}` }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, label));
+  const files = [
+    sum.pdf ? `Route sheet PDF: ${sum.pdf.fileName} (${plural(sum.pdf.pages || 0, 'page')}), imported ${fmtDateTime(sum.pdf.importedAt)}` : 'No route sheet PDF',
+    sum.routesFile ? `Routes file: ${sum.routesFile.fileName}, imported ${fmtDateTime(sum.routesFile.importedAt)}` : 'No Routes file',
+  ];
+  const result = (r) => {
+    if (r.result === 'sent') return h('div', {}, badge(`✓ ${r.how} ${fmtTime(r.at)}`, 'green'), r.to.length ? h('div', { class: 'faint sum-sub' }, r.to.join(', ')) : null);
+    if (r.result === 'failed') return h('div', {}, badge(`Didn't send ${fmtTime(r.at)}`, 'red'), h('div', { class: 'sum-sub', style: 'color:var(--red)' }, r.error));
+    return badge(`Not sent: ${r.reason}`, 'gray');
+  };
+  const padCell = (r, wavePad) => {
+    if (r.result !== 'sent' || r.padSent === undefined) return h('span', { class: 'faint' }, '—');
+    const wrong = (r.padSent || null) !== (wavePad || null);
+    return h('span', { class: wrong ? 'pad-sent wrong' : 'pad-sent' }, r.padSent ? `Pad ${r.padSent}` : 'No pad');
+  };
+  return h('div', { class: 'run-summary' },
+    h('div', { class: 'sum-stats' },
+      stat(c.emailed, 'Emailed', 'green'),
+      stat(c.sentOther, 'Sent another way', 'blue'),
+      stat(c.failed, "Didn't send", c.failed ? 'red' : 'gray'),
+      stat(c.notSent, 'Not sent', 'gray')),
+    h('ul', { class: 'sum-files faint' }, files.map((f) => h('li', {}, f))),
+    sum.problems.length ? h('div', { class: 'sum-problems' }, h('b', {}, 'Things to know'), h('ul', { class: 'issues' }, sum.problems.map((p) => h('li', { class: 'warn' }, p)))) : null,
+    sum.waves.map((w) => h('div', { class: 'sum-wave' },
+      h('div', { class: 'sum-wave-head' },
+        h('span', { class: 'wave-time' }, w.waveTime || 'No wave time'),
+        w.waveTime ? h('span', { class: w.pad ? 'pad-badge' : 'badge amber' }, w.pad ? `Pad ${w.pad}` : 'No pad typed') : null,
+        h('span', { class: 'faint' }, plural(w.routes.length, 'route'))),
+      h('table', { class: 'data sum-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Route'), h('th', {}, 'Staging'), h('th', {}, 'Driver'), h('th', {}, 'Pad on email'), h('th', {}, 'What happened'))),
+        h('tbody', {}, w.routes.map((r) => h('tr', {},
+          h('td', {}, h('b', {}, r.routeCode)),
+          h('td', {}, r.staging || '—'),
+          h('td', {}, r.names.join(' & ') || h('span', { class: 'faint' }, 'Nobody')),
+          h('td', {}, padCell(r, w.pad)),
+          h('td', {}, result(r)))))))),
+    sum.notReceiving.length ? h('div', { class: 'sum-problems' }, h('b', {}, `People who didn't get a route sheet (${sum.notReceiving.length})`),
+      h('ul', { class: 'issues' }, sum.notReceiving.map((p) => h('li', { class: 'info' }, `${p.name}: ${p.reason}`)))) : null);
 }
 
 // ---------- Features log ----------

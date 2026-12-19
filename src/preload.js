@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   setWavePad: call('setWavePad'),
   markSent: call('markSent'),
   loadRun: call('loadRun'),
+  runSummary: call('runSummary'),
   newRun: call('newRun'),
   deleteRun: call('deleteRun'),
   preview: call('preview'),

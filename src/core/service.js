@@ -260,9 +260,24 @@ class Service {
   }
 
   markSent(routeCode, how) {
-    if (how) this.run.sent[routeCode] = { how, at: new Date().toISOString() };
-    else delete this.run.sent[routeCode];
+    if (how) {
+      this.run.sent[routeCode] = { how, at: new Date().toISOString(), ...this.sentDetails(routeCode) };
+      if (this.run.failed) delete this.run.failed[routeCode];
+    } else delete this.run.sent[routeCode];
     this.persist();
+  }
+
+  /** Who a route went to and which pad it showed, kept with its sent mark so History can show it later. */
+  sentDetails(routeCode, route = this.routeResult(routeCode)) {
+    const sheet = this.sheet(routeCode);
+    return { names: route ? route.recipients.map((p) => p.name) : [], pad: (sheet && sheet.pad) || null };
+  }
+
+  /** A summary of what happened in a saved run, for the History page. */
+  runSummary(id) {
+    const run = id === this.run.id ? this.run : this.store.loadRun(id);
+    if (!run) throw new Error('That run could not be found.');
+    return summarizeRun(run, distribute({ sheets: run.sheets, routes: run.routes, associates: this.associates(), decisions: run.decisions, wavePads: run.wavePads || {} }));
   }
 
   loadRun(id) {
@@ -636,6 +651,7 @@ class Service {
         jobs.push({
           routeCode: code,
           to: route.recipients.map((p) => p.email),
+          details: this.sentDetails(code, route),
           message: mailer.buildMessage(config, {
             to: route.recipients.map((p) => ({ name: p.name, address: p.email })),
             subject: e.subject,
@@ -652,12 +668,15 @@ class Service {
       for (const [i, job] of jobs.entries()) {
         const r = await session.send(job.message);
         if (r.ok) {
-          run.sent[job.routeCode] = { how: 'emailed', at: new Date().toISOString(), to: job.to };
-          this.store.saveRun(run);
+          run.sent[job.routeCode] = { how: 'emailed', at: new Date().toISOString(), to: job.to, ...job.details };
+          if (run.failed) delete run.failed[job.routeCode];
           result.sent.push(job.routeCode);
         } else {
+          // Kept so the run's summary on History can show which emails did not go out, and why.
+          run.failed = { ...run.failed, [job.routeCode]: { at: new Date().toISOString(), to: job.to, error: r.error } };
           result.failed.push({ routeCode: job.routeCode, error: r.error });
         }
+        this.store.saveRun(run);
         onProgress({ done: i + 1, total: jobs.length, routeCode: job.routeCode });
       }
       return result;
@@ -718,6 +737,65 @@ const STATE_LABEL = {
   skipped: 'Not sending',
 };
 
+const SENT_HOW = { emailed: 'Emailed', copied: 'Copied', draft: 'Email draft opened', 'mail-app': 'Mail app opened', manual: 'Marked as sent' };
+
+/**
+ * What happened in a run: each wave with its pad and routes, what was sent (and how, when, to whom,
+ * with which pad), what failed or was not sent, and pages or routes that had a problem.
+ * Names come from the sent mark when it has them; older marks fall back to today's matching.
+ */
+function summarizeRun(run, dist) {
+  const sent = run.sent || {};
+  const failed = run.failed || {};
+  const pads = run.wavePads || {};
+  const routes = dist.routes.map((r) => {
+    const s = sent[r.routeCode];
+    const f = !s && failed[r.routeCode];
+    const out = {
+      routeCode: r.routeCode,
+      waveTime: (r.sheet && r.sheet.waveTime) || null,
+      staging: (r.sheet && r.sheet.staging) || null,
+      names: s && s.names && s.names.length ? s.names : r.recipients.map((p) => p.name),
+      result: s ? 'sent' : f ? 'failed' : 'not-sent',
+    };
+    if (s) Object.assign(out, { how: SENT_HOW[s.how] || 'Sent', at: s.at, to: s.to || [], padSent: s.pad === undefined ? undefined : s.pad });
+    else if (f) Object.assign(out, { at: f.at, to: f.to || [], error: f.error });
+    else out.reason = r.state === STATES.READY ? (r.recipients.some((p) => !p.email) ? 'No email on file' : 'Ready, but not sent') : STATE_LABEL[r.state];
+    return out;
+  });
+  const waveKey = (w) => {
+    const m = String(w || '').match(/(\d+):(\d+)\s*([AP])M/i);
+    if (!m) return `99${w || ''}`;
+    const h = (Number(m[1]) % 12) + (m[3].toUpperCase() === 'P' ? 12 : 0);
+    return `${String(h).padStart(2, '0')}:${m[2]}`;
+  };
+  const waveTimes = [...new Set(routes.map((r) => r.waveTime))].sort((a, b) => waveKey(a).localeCompare(waveKey(b)));
+  const waves = waveTimes.map((w) => ({
+    waveTime: w,
+    pad: (w && pads[w]) || null,
+    routes: routes.filter((r) => r.waveTime === w).sort((a, b) => a.routeCode.localeCompare(b.routeCode, undefined, { numeric: true })),
+  }));
+  const problems = [
+    ...((run.pdf && run.pdf.warnings) || []),
+    ...run.sheets.filter((s) => s.check && !s.check.ok).map((s) => `${s.routeCode}: the app couldn't read the tables on its page.`),
+    ...dist.routes.filter((r) => r.state === STATES.NO_SHEET).map((r) => `${r.routeCode} is on the Routes file but has no page in the PDF.`),
+    ...dist.routes.filter((r) => r.hasSheet && !r.onRoutesFile && run.routes.length > 0).map((r) => `${r.routeCode} has a page in the PDF but is not on the Routes file.`),
+    ...waves.filter((w) => w.waveTime && !w.pad).map((w) => `No pad was typed for the ${w.waveTime} wave.`),
+    ...routes.filter((r) => r.padSent !== undefined && r.padSent !== (pads[r.waveTime] || null)).map((r) => `${r.routeCode} was sent with ${r.padSent ? `pad ${r.padSent}` : 'no pad'}, but the ${r.waveTime} wave's pad is now ${pads[r.waveTime] || 'blank'}.`),
+  ];
+  const count = (k) => routes.filter((r) => r.result === k).length;
+  return {
+    id: run.id,
+    label: runLabel(run),
+    pdf: run.pdf ? { fileName: run.pdf.fileName, importedAt: run.pdf.importedAt, pages: run.pdf.pageCount } : null,
+    routesFile: run.routesFile ? { fileName: run.routesFile.fileName, importedAt: run.routesFile.importedAt } : null,
+    counts: { routes: routes.length, emailed: routes.filter((r) => r.how === 'Emailed').length, sentOther: routes.filter((r) => r.result === 'sent' && r.how !== 'Emailed').length, failed: count('failed'), notSent: count('not-sent') },
+    waves,
+    notReceiving: dist.people.notReceiving.map((p) => ({ name: p.name, reason: p.routes.map((x) => x.reason).join('; ') })),
+    problems,
+  };
+}
+
 function renderSummaryHtml(run, dist) {
   const row = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
   const routes = dist.routes.map((r) => row([
@@ -757,4 +835,4 @@ function renderSummaryCsv(dist) {
   return lines.join('\r\n');
 }
 
-module.exports = { Service, runIdFor, runLabel, detectKind, renderSummaryHtml, addMonth, STATE_LABEL, DRAFT_ID };
+module.exports = { Service, runIdFor, runLabel, detectKind, renderSummaryHtml, summarizeRun, addMonth, STATE_LABEL, DRAFT_ID };
