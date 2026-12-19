@@ -12,7 +12,7 @@ Work through the steps in order. Steps marked **(Claude)** are ones Claude can d
 
 Google won't accept a free `something.vercel.app` address. You need a real domain.
 
-- [ ] Pick and buy a domain, about $10–15 a year. Examples: `routesheetdistributor.com`, `routesheets.app`. You can buy it in Vercel under **Domains**.
+- [x] Use routesheets.deliverytrainer.com, on the deliverytrainer.com domain you already own.
 - [x] Support email for the website: **support@deliverytrainer.com**. It forwards to your Gmail through ImprovMX.
 - [ ] On Google's sign-in screen, the support email must be your own Google account or a Google Group you manage. A forwarding address won't work there.
 
@@ -31,7 +31,7 @@ The pages are in the `website` folder: a home page, a privacy policy and terms o
 ## 3. Prove to Google that you own the domain
 
 - [ ] Go to [Google Search Console](https://search.google.com/search-console) and sign in with the Google account that will own the app.
-- [ ] Click **Add property** and choose **Domain**, not "URL prefix". Type your domain.
+- [ ] Click **Add property** and choose **Domain**, not "URL prefix". Type `deliverytrainer.com`.
 - [ ] Google shows a line of text, called a TXT record. Add it in Vercel under **Domains**, then your domain, then **DNS records**. Claude can add it for you.
 - [ ] Back in Search Console, click **Verify**.
 
@@ -51,7 +51,7 @@ Use the same Google account as in step 3.
   | App home page | `https://routesheets.deliverytrainer.com/` |
   | Privacy policy link | `https://routesheets.deliverytrainer.com/privacy` |
   | Terms of service link | `https://routesheets.deliverytrainer.com/terms` |
-  | Authorized domains | `YOUR-DOMAIN` |
+  | Authorized domains | `deliverytrainer.com` |
   | Developer contact email | your email |
 
 - [ ] Go to **Audience** and choose **External**. While testing, add your own Gmail under **Test users**.
