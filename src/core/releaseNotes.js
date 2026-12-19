@@ -15,6 +15,28 @@ const RELEASE_NOTES = [
     ],
   },
   {
+    version: '1.5.4',
+    items: [
+      'Each saved run on the History page now has a "Summary" button. It shows what happened that day without opening the run.',
+      'The summary lists every wave with the pad you typed, and each route in it with its driver.',
+      'For each route it shows if the sheet was emailed, sent another way, did not send (and why), or was not sent at all, with the time.',
+      'It also shows the pad that was on the email when it went out. If you changed the pad after sending, it is shown in red so you can tell which drivers got the old pad.',
+      'It lists problems from that day too, like pages the app could not read, routes with no page, waves with no pad, and people who did not get a route sheet.',
+      'From now on the app also remembers emails that failed to send, so they show in the summary. Runs saved before this update show what was sent, but not the pad on each email or failed sends.',
+    ],
+  },
+  {
+    version: '1.5.3',
+    items: [
+      'Before "Email all" sends anything, a new "Check the pads before sending" window lists every wave with its pad in a big blue box. Press "Change pads" to fix one, or "Pads are right" to send.',
+      'That window warns you in yellow when a wave has no pad, or when the same pad is typed for two waves, which is often a typo.',
+      'The "Pad for each wave" box on the Distribute page now has a "Drivers will see" line, like "10:00 AM → Pad 2", so you can check every wave at a glance.',
+      'A wave with a pad now shows it in a blue box, and a short message tells you which wave got which pad each time you change one.',
+      'When you send one route sheet by itself, the message afterwards says which pad was on it.',
+      'If you typed a pad and quickly moved to the next box, what you typed could disappear. It now stays.',
+    ],
+  },
+  {
     version: '1.5.2',
     items: [
       "When the app finds a route's page but can't read the tables on it, the message on the Distribute page now says exactly that, and tells you to check the original page and send it so the driver uses the attached PDF. It used to say \"numbers did not add up\".",

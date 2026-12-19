@@ -21,6 +21,7 @@
     "files": [
       "src/**/*",
       "build/icon.png",
+      "google-oauth.config.json",
       "package.json"
     ],
     "asarUnpack": [
