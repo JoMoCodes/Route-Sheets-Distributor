@@ -22,7 +22,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---------- state ----------
 let S = null;
-const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
+const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
 
 const STATE_INFO = {
   ready: { label: 'Ready to send', tone: 'green' },
@@ -72,6 +72,7 @@ function render() {
   const scroll = view.scrollTop;
   // A box the user is typing in (marked data-focus) keeps the cursor after the page is redrawn.
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
+  const typed = focused && 'value' in document.activeElement ? document.activeElement.value : null;
   view.replaceChildren(
     { distribute: viewDistribute, sheets: viewSheets, associates: viewAssociates, history: viewHistory, email: viewEmail, features: viewFeatures, help: viewHelp }[ui.view](),
   );
@@ -79,6 +80,7 @@ function render() {
   if (focused) {
     const el = view.querySelector(`[data-focus="${CSS.escape(focused)}"]`);
     if (el) {
+      if (typed !== null && focused.startsWith('pad:')) el.value = typed;
       el.focus();
       if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length);
     }
@@ -153,10 +155,49 @@ function needsEmailSetup() {
 
 async function emailAll() {
   if (needsEmailSetup()) return;
-  const r = await call('emailAll');
-  ui.sending = null;
-  render();
-  if (r.ok && r.result) reportSend(r.result);
+  const p = await api.sendPlan();
+  if (!p.ok) return toast(p.error, 'error');
+  showPadCheck(p.result, async () => {
+    const r = await call('emailAll', true);
+    ui.sending = null;
+    render();
+    if (r.ok && r.result) reportSend(r.result);
+  });
+}
+
+/**
+ * Before "Email all" sends anything, lists every wave with the pad its emails will show, in big
+ * blue boxes, so a pad typed in the wrong box is caught before drivers get it. Waves without a
+ * pad, and a pad typed for more than one wave, are called out in amber.
+ */
+function showPadCheck(plan, send) {
+  if (!plan.total) return toast(plan.alreadySent ? 'Every route sheet that is ready is already marked as sent.' : 'No route sheets are ready to email.', 'warn');
+  const left = [
+    plan.alreadySent ? `${plan.alreadySent} already marked as sent` : null,
+    plan.cantSend ? `${plan.cantSend} with no usable email address` : null,
+  ].filter(Boolean);
+  const shared = plan.waves.filter((w) => w.sharedPad);
+  const warnings = [
+    plan.missingPads ? `${plural(plan.missingPads, 'route sheet')} will go out with no pad.` : null,
+    shared.length ? `Pad ${[...new Set(shared.map((w) => w.pad))].join(', ')} is typed for more than one wave. Check that's right.` : null,
+  ].filter(Boolean);
+  const row = (w) => h('tr', { class: !w.pad || w.sharedPad ? 'pad-check-warn' : '' },
+    h('td', { class: 'pad-check-wave' }, w.waveTime || 'No wave time'),
+    h('td', {}, w.pad ? h('span', { class: 'pad-check-pad' }, w.pad) : h('span', { class: 'pad-check-none' }, 'No pad')),
+    h('td', { class: 'muted' }, plural(w.routes.length, 'route'), h('div', { class: 'pad-check-routes' }, w.routes.join(', '))));
+  showModal(h('div', { class: 'modal panel pad-check', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'padCheckTitle' },
+    h('h2', { id: 'padCheckTitle' }, 'Check the pads before sending'),
+    h('div', { class: 'modal-body' },
+      h('p', { style: 'margin:0' }, `Every driver in a wave sees the same pad on their email. Make sure each wave has the pad you meant.`),
+      h('table', { class: 'data pad-check-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Wave'), h('th', {}, 'Pad #'), h('th', {}, 'Route sheets'))),
+        h('tbody', {}, plan.waves.map(row))),
+      warnings.length ? h('div', { class: 'callout warn' }, h('div', {}, warnings.map((w) => h('div', {}, w)))) : null,
+      h('p', { class: 'muted', style: 'margin:0' }, `Each driver gets their own email from ${plan.fromAddress} with their route sheet and its PDF page.`
+        + (left.length ? ` Left out: ${left.join(', ')}.` : ''))),
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn', onclick: () => { closeModal(); go('distribute'); setTimeout(() => { const el = document.querySelector('.waves'); if (el) el.scrollIntoView({ block: 'center' }); }, 0); } }, 'Change pads'),
+      h('button', { class: 'btn primary', onclick: () => { closeModal(); send(); } }, `Pads are right, send ${plural(plan.total, 'email')}`))));
 }
 
 async function sendOne(routeCode) {
@@ -166,7 +207,9 @@ async function sendOne(routeCode) {
   render();
   if (r.ok && r.result) {
     const to = S.run.sent[routeCode] && S.run.sent[routeCode].to;
-    toast(`Emailed ${routeCode}${to && to.length ? ` to ${to.join(', ')}` : ''}.`, 'ok');
+    const r2 = S.distribution.routes.find((x) => x.routeCode === routeCode);
+    const pad = r2 && r2.sheet && r2.sheet.pad;
+    toast(`Emailed ${routeCode}${to && to.length ? ` to ${to.join(', ')}` : ''}${pad ? ` with Pad ${pad}` : ' with no pad'}.`, pad ? 'ok' : 'warn');
   }
 }
 
@@ -264,11 +307,21 @@ function wavePadsSection() {
   const waves = S.distribution.waves;
   if (!waves.length) return null;
   const missing = waves.filter((w) => !w.pad).length;
+  const save = (w, el) => {
+    const value = el.value.trim();
+    if (value === (w.pad || '')) return;
+    call('setWavePad', w.waveTime, value).then((r) => {
+      if (!r.ok) return;
+      toast(r.result ? `${w.waveTime} wave is now Pad ${r.result}. ${plural(w.routes, 'route sheet')} will show it.` : `${w.waveTime} wave has no pad now.`, r.result ? 'ok' : 'warn');
+    });
+  };
+  const summary = h('div', { class: 'pad-summary' }, h('span', { class: 'pad-summary-label' }, 'Drivers will see:'),
+    waves.map((w) => h('span', { class: `pad-chip ${w.pad ? '' : 'none'}` }, `${w.waveTime} → `, h('b', {}, w.pad ? `Pad ${w.pad}` : 'no pad'))));
   return section(
     'Pad for each wave',
     'Type the pad number next to each wave time. It shows in a blue box on every route sheet for that wave, so drivers know where to load.',
     missing ? badge(`${plural(missing, 'wave')} without a pad`, 'amber') : badge('Every wave has a pad', 'green'),
-    h('div', { class: 'panel waves' }, waves.map((w) => h('label', { class: `wave ${w.pad ? 'set' : ''}` },
+    h('div', { class: 'panel waves' }, summary, waves.map((w) => h('label', { class: `wave ${w.pad ? 'set' : ''}` },
       h('div', {},
         h('div', { class: 'wave-time' }, w.waveTime),
         h('div', { class: 'wave-routes' }, plural(w.routes, 'route'))),
@@ -277,7 +330,9 @@ function wavePadsSection() {
         h('input', {
           class: 'input pad-input', value: w.pad || '', placeholder: '?', maxLength: 10, autocomplete: 'off',
           'data-focus': `pad:${w.waveTime}`, 'aria-label': `Pad for the ${w.waveTime} wave`,
-          onchange: (e) => call('setWavePad', w.waveTime, e.target.value),
+          // Saved when the box is left (or Enter is pressed), so a pad is never saved into the wrong wave.
+          onblur: (e) => save(w, e.target),
+          onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         }))))));
 }
 
@@ -542,7 +597,8 @@ function sheetDetail(r) {
       ready ? (sent
         ? h('span', { class: 'toolbar' }, badge(`✓ ${SENT_LABEL[sent.how] || 'Sent'} ${fmtDateTime(sent.at)}`, 'blue'), h('button', { class: 'link', onclick: () => call('markSent', r.routeCode, null) }, 'Undo'))
         : act('Mark as sent', () => call('markSent', r.routeCode, 'manual'))) : null),
-    noEmail ? h('div', { class: 'callout warn' }, 'No email address is on file for this driver. Use "Copy for email" and send it another way, or add their email to the Associate Data and import it again.') : null,
+    noEmail ? h('div', { class: 'callout warn' }, h('div', {}, 'No email address is on file for this driver. Add it here, or use "Copy for email" and send it another way.'),
+      r.recipients.filter((p) => !p.email).map((p) => h('button', { class: 'btn small', onclick: () => openEditEmail(p.transporterId) }, r.recipients.length > 1 ? `Add email for ${firstName(p.name)}` : 'Add email'))) : null,
     ready && !noEmail && S.email.problem ? h('div', { class: 'callout' }, h('div', {}, 'To send route sheets straight from the app, set up email once.'), h('button', { class: 'btn small', onclick: openEmailSettings }, 'Set up email')) : null);
 
   const check = s.checkOk
@@ -583,7 +639,7 @@ function viewAssociates() {
   const search = h('input', { class: 'search', placeholder: 'Search name, Transporter ID, email', value: ui.assocFilter, oninput: (e) => { ui.assocFilter = e.target.value; const pos = e.target.selectionStart; render(); const s = document.querySelector('#view .search'); s.focus(); s.setSelectionRange(pos, pos); } });
   return h('div', {},
     h('div', { class: 'section-head' },
-      h('div', {}, h('h2', {}, 'Associate Data'), h('p', {}, a ? `${a.fileName} · imported ${fmtDateTime(a.importedAt)} · ${a.count} associates (${a.active} active, ${a.inactive} inactive)${a.missingEmail ? ` · ${a.missingEmail} without email` : ''}` : 'Not imported yet. Route sheets are matched to associates by exact Transporter ID.')),
+      h('div', {}, h('h2', {}, 'Associate Data'), h('p', {}, a ? `${a.fileName} · imported ${fmtDateTime(a.importedAt)} · ${a.count} associates (${a.active} active, ${a.inactive} inactive)${a.missingEmail ? ` · ${a.missingEmail} without email` : ''}${a.editedEmail ? ` · ${a.editedEmail} email${a.editedEmail === 1 ? '' : 's'} changed in the app` : ''}` : 'Not imported yet. Route sheets are matched to associates by exact Transporter ID.')),
       h('div', { class: 'toolbar' }, search, h('button', { class: 'btn primary', onclick: () => doImport('associates') }, a ? 'Import new Associate Data' : 'Import Associate Data'))),
     a && a.warnings.length ? h('ul', { class: 'issues', style: 'margin-bottom:12px' }, a.warnings.map((w) => h('li', { class: 'warn' }, w))) : null,
     h('div', { class: 'panel table-wrap' }, rows.length ? h('table', { class: 'data' },
@@ -592,11 +648,48 @@ function viewAssociates() {
         h('td', {}, h('b', {}, x.name), x.position ? h('div', { class: 'faint', style: 'font-size:12px' }, x.position) : null),
         h('td', { class: 'mono' }, x.transporterId),
         h('td', {}, statusBadge(x.status)),
-        h('td', {}, x.email || h('span', { style: 'color:var(--amber)' }, 'none')),
+        h('td', {}, h('div', { class: 'email-cell' },
+          x.email || h('span', { style: 'color:var(--amber)' }, 'none'),
+          x.emailEdited ? h('span', { class: 'badge blue', title: `Changed in this app. The imported file says: ${x.importedEmail || 'no email'}` }, 'Changed') : null,
+          h('button', { class: 'link', onclick: () => openEditEmail(x.transporterId) }, x.email ? 'Change' : 'Add'))),
         h('td', {}, x.workPhone || x.personalPhone || h('span', { class: 'faint' }, '—')),
         h('td', { style: expired(x.idExpiration) ? 'color:var(--red)' : '' }, x.idExpiration || '—', expired(x.idExpiration) ? ' (expired)' : ''),
         h('td', { class: 'muted', style: 'font-size:12.5px;max-width:260px' }, x.qualifications),
         h('td', {}, (routesById.get(x.transporterId) || []).map((code) => h('button', { class: 'link', style: 'margin-right:6px', onclick: () => jumpTo(code) }, code))))))) : h('div', { class: 'empty' }, a ? 'No associates match your search.' : 'Import the Associate Data CSV to get started.')));
+}
+
+/** Opens the "Change email" window for one associate. */
+function openEditEmail(transporterId) {
+  const x = S.associates.find((p) => p.transporterId === transporterId);
+  if (!x) return toast(`Transporter ID ${transporterId} is not in the Associate Data.`, 'error');
+  const error = h('div', { class: 'field-error', role: 'alert' });
+  const input = h('input', { class: 'input', type: 'email', value: x.email || '', placeholder: 'name@example.com', spellcheck: false,
+    onkeydown: (e) => { if (e.key === 'Enter') save(); }, oninput: () => { error.textContent = ''; } });
+  const done = (r, message) => {
+    if (!r.ok) { error.textContent = r.error; input.focus(); return; }
+    S = r.state;
+    closeModal();
+    render();
+    toast(message, 'ok');
+  };
+  async function save() {
+    done(await api.setAssociateEmail(transporterId, input.value), `Saved. Route sheets for ${firstName(x.name)} now go to ${input.value.trim()}.`);
+  }
+  async function useImported() {
+    done(await api.resetAssociateEmail(transporterId), `${firstName(x.name)} is back to the email from the Associate Data file.`);
+  }
+  showModal(h('div', { class: 'modal panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'editEmailTitle' },
+    h('h2', { id: 'editEmailTitle' }, `${x.email ? 'Change' : 'Add'} email for ${x.name}`),
+    h('div', { class: 'modal-body' },
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Email address'), input, error),
+      h('div', { class: 'field-hint' }, 'This address is kept when you import new Associate Data. To change it for good, also update it in Cortex.'),
+      x.emailEdited ? h('div', { class: 'field-hint' }, `The Associate Data file says: ${x.importedEmail || 'no email'}. `,
+        h('button', { class: 'link', onclick: useImported }, 'Use that one instead')) : null),
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn', onclick: closeModal }, 'Cancel'),
+      h('button', { class: 'btn primary', onclick: save }, 'Save'))));
+  input.focus();
+  input.select();
 }
 
 // ---------- History ----------
@@ -616,14 +709,78 @@ function viewHistory() {
     o.problem ? h('div', { class: 'callout warn', style: 'margin-bottom:12px' }, h('div', {}, o.problem), h('button', { class: 'btn small', onclick: changeOutputFolder }, 'Choose another folder')) : null,
     h('div', { class: 'panel table-wrap' }, S.runs.length ? h('table', { class: 'data' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Run'), h('th', { class: 'num' }, 'Route sheets'), h('th', { class: 'num' }, 'Routes'), h('th', {}, 'Last changed'), h('th', {}, ''))),
-      h('tbody', {}, S.runs.map((r) => h('tr', {},
+      h('tbody', {}, S.runs.map((r) => [h('tr', {},
         h('td', {}, h('b', {}, r.label), r.id === S.run.id ? h('span', { style: 'margin-left:8px' }, badge('Open', 'blue')) : null),
         h('td', { class: 'num' }, r.sheets),
         h('td', { class: 'num' }, r.routes),
         h('td', {}, fmtDateTime(r.updatedAt)),
         h('td', { class: 'toolbar', style: 'justify-content:flex-end' },
+          h('button', { class: 'btn small', 'aria-expanded': String(ui.summaryId === r.id), onclick: () => toggleSummary(r.id) }, ui.summaryId === r.id ? 'Hide summary' : 'Summary'),
           h('button', { class: 'btn small', disabled: r.id === S.run.id, onclick: () => call('loadRun', r.id).then(() => go('distribute')) }, 'Open'),
-          h('button', { class: 'btn small danger', onclick: () => call('deleteRun', r.id) }, 'Delete')))))) : h('div', { class: 'empty' }, 'No saved runs yet.')));
+          h('button', { class: 'btn small danger', onclick: () => call('deleteRun', r.id) }, 'Delete'))),
+      ui.summaryId === r.id ? h('tr', { class: 'summary-row' }, h('td', { colSpan: 5 }, runSummaryView(ui.summary))) : null]))) : h('div', { class: 'empty' }, 'No saved runs yet.')));
+}
+
+/** Opens (or closes) the summary under a saved run. It is fetched fresh each time it opens. */
+async function toggleSummary(id) {
+  if (ui.summaryId === id) {
+    ui.summaryId = null;
+    ui.summary = null;
+    return render();
+  }
+  ui.summaryId = id;
+  ui.summary = null;
+  render();
+  const r = await call('runSummary', id);
+  if (ui.summaryId !== id) return;
+  if (r.ok) ui.summary = r.result;
+  else ui.summaryId = null;
+  render();
+}
+
+const fmtTime = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '');
+
+function runSummaryView(sum) {
+  if (!sum) return h('div', { class: 'run-summary muted' }, 'Loading summary…');
+  const c = sum.counts;
+  const stat = (n, label, tone) => h('div', { class: `sum-stat ${tone}` }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, label));
+  const files = [
+    sum.pdf ? `Route sheet PDF: ${sum.pdf.fileName} (${plural(sum.pdf.pages || 0, 'page')}), imported ${fmtDateTime(sum.pdf.importedAt)}` : 'No route sheet PDF',
+    sum.routesFile ? `Routes file: ${sum.routesFile.fileName}, imported ${fmtDateTime(sum.routesFile.importedAt)}` : 'No Routes file',
+  ];
+  const result = (r) => {
+    if (r.result === 'sent') return h('div', {}, badge(`✓ ${r.how} ${fmtTime(r.at)}`, 'green'), r.to.length ? h('div', { class: 'faint sum-sub' }, r.to.join(', ')) : null);
+    if (r.result === 'failed') return h('div', {}, badge(`Didn't send ${fmtTime(r.at)}`, 'red'), h('div', { class: 'sum-sub', style: 'color:var(--red)' }, r.error));
+    return badge(`Not sent: ${r.reason}`, 'gray');
+  };
+  const padCell = (r, wavePad) => {
+    if (r.result !== 'sent' || r.padSent === undefined) return h('span', { class: 'faint' }, '—');
+    const wrong = (r.padSent || null) !== (wavePad || null);
+    return h('span', { class: wrong ? 'pad-sent wrong' : 'pad-sent' }, r.padSent ? `Pad ${r.padSent}` : 'No pad');
+  };
+  return h('div', { class: 'run-summary' },
+    h('div', { class: 'sum-stats' },
+      stat(c.emailed, 'Emailed', 'green'),
+      stat(c.sentOther, 'Sent another way', 'blue'),
+      stat(c.failed, "Didn't send", c.failed ? 'red' : 'gray'),
+      stat(c.notSent, 'Not sent', 'gray')),
+    h('ul', { class: 'sum-files faint' }, files.map((f) => h('li', {}, f))),
+    sum.problems.length ? h('div', { class: 'sum-problems' }, h('b', {}, 'Things to know'), h('ul', { class: 'issues' }, sum.problems.map((p) => h('li', { class: 'warn' }, p)))) : null,
+    sum.waves.map((w) => h('div', { class: 'sum-wave' },
+      h('div', { class: 'sum-wave-head' },
+        h('span', { class: 'wave-time' }, w.waveTime || 'No wave time'),
+        w.waveTime ? h('span', { class: w.pad ? 'pad-badge' : 'badge amber' }, w.pad ? `Pad ${w.pad}` : 'No pad typed') : null,
+        h('span', { class: 'faint' }, plural(w.routes.length, 'route'))),
+      h('table', { class: 'data sum-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Route'), h('th', {}, 'Staging'), h('th', {}, 'Driver'), h('th', {}, 'Pad on email'), h('th', {}, 'What happened'))),
+        h('tbody', {}, w.routes.map((r) => h('tr', {},
+          h('td', {}, h('b', {}, r.routeCode)),
+          h('td', {}, r.staging || '—'),
+          h('td', {}, r.names.join(' & ') || h('span', { class: 'faint' }, 'Nobody')),
+          h('td', {}, padCell(r, w.pad)),
+          h('td', {}, result(r)))))))),
+    sum.notReceiving.length ? h('div', { class: 'sum-problems' }, h('b', {}, `People who didn't get a route sheet (${sum.notReceiving.length})`),
+      h('ul', { class: 'issues' }, sum.notReceiving.map((p) => h('li', { class: 'info' }, `${p.name}: ${p.reason}`)))) : null);
 }
 
 // ---------- Features log ----------
@@ -649,7 +806,7 @@ const HELP = {
   firstTime: [
     ['Open ', { go: 'distribute', text: 'Distribute' }, ' in the left menu.'],
     ['On the ', { b: 'Associate Data' }, ' box, click ', { b: 'Import…' }, ' and pick your driver list. Click the ', { b: '?' }, ' on the box to see where to download it.'],
-    ['Want to email sheets straight from the app? Open ', { go: 'email', text: 'Email settings' }, ' and follow the steps on the right of that page.'],
+    ['Want to email sheets straight from the app? Open ', { go: 'email', text: 'Email settings' }, ' and click ', { b: 'Sign in with Google' }, '. Pick your Gmail account in the web browser and click Allow.'],
     ['Click ', { b: 'Send test email' }, ' to check it works. Look in your inbox (and spam folder).'],
     ['You only do this once. Import the driver list again when someone new starts or an email changes.'],
   ],
@@ -709,7 +866,8 @@ const HELP = {
     {
       q: 'A driver has "No email on file"',
       a: [
-        ['Add their email in Cortex. Then download and import the Associate Data again.'],
+        ['Click ', { b: 'Add email' }, ' on the route, or ', { b: 'Add' }, ' next to their name on the ', { b: 'Associates' }, ' page, and type it in.'],
+        ['Also add it in Cortex, so the next Associate Data you download has it too.'],
         ['For today, use ', { b: 'Copy for email' }, ' and send it yourself, then click ', { b: 'Mark as sent' }, '.'],
       ],
     },
@@ -731,8 +889,9 @@ const HELP = {
       q: 'Emails won\'t send',
       a: [
         ['Open ', { go: 'email', text: 'Email settings' }, '. A yellow box tells you what\'s missing.'],
-        ['Use a Gmail ', { b: 'App Password' }, ', not your normal Gmail password.'],
-        ['Click ', { b: 'Send test email' }, '. If it fails, make a new App Password and paste it in.'],
+        ['If it says to sign in again, click ', { b: 'Sign in with Google' }, ' there. Google sometimes ends a sign-in by itself.'],
+        ['Click ', { b: 'Send test email' }, ' to check it works.'],
+        ['Using an App Password instead? It must be the 16-letter Gmail ', { b: 'App Password' }, ', not your normal Gmail password. If the test fails, make a new one and paste it in.'],
         ['Check the computer is online.'],
         ['Gmail only lets you send about 500 emails a day.'],
       ],
@@ -871,6 +1030,77 @@ async function sendTest() {
   if (r.ok) toast(`Settings saved and a test email was sent to ${r.result}. Check that inbox (and its spam folder).`, 'ok');
 }
 
+/** Takes in the result of signing in or out without losing what is typed in the other boxes. */
+function applyGoogleResult(settings) {
+  ui.emailSettings = settings;
+  if (ui.emailDraft) Object.assign(ui.emailDraft, { google: settings.google, method: settings.method, sender: settings.sender, problem: settings.problem });
+}
+
+async function googleSignIn() {
+  if (ui.googleBusy) return;
+  ui.googleBusy = 'in';
+  render();
+  const r = await call('googleSignIn');
+  ui.googleBusy = false;
+  if (r.ok && r.result) {
+    applyGoogleResult(r.result);
+    toast(`Signed in as ${r.result.google.email}. Route sheets will be sent from that address. Click "Send test email" to check it works.`, 'ok');
+  }
+  render();
+}
+
+async function googleSignOut() {
+  if (ui.googleBusy) return;
+  ui.googleBusy = 'out';
+  render();
+  const r = await call('googleSignOut');
+  ui.googleBusy = false;
+  if (r.ok && r.result) {
+    applyGoogleResult(r.result);
+    toast(r.result.problem ? 'Signed out of Google on this computer.' : `Signed out of Google. Route sheets are now sent from ${r.result.sender} with the App Password.`, 'ok');
+  }
+  render();
+}
+
+/** The "Sign in with Google" button, drawn to Google's guidelines: their "G" mark, their wording, light or dark. */
+function googleButton(label = 'Sign in with Google') {
+  return h('button', { class: 'google-btn', type: 'button', onclick: googleSignIn },
+    h('img', { src: 'google-g.svg', alt: '', width: 18, height: 18 }), h('span', {}, label));
+}
+
+/** The Google part of Email settings: the sign-in button, who is signed in, or why it is not offered. */
+function googleBox(s) {
+  const g = s.google;
+  if (!g.available) {
+    return h('div', { class: 'google-box' },
+      h('div', { class: 'field-label' }, 'Sign in with Google'),
+      h('div', { class: 'field-hint' }, 'Not available in this copy of the app. Use a Gmail App Password below instead.'));
+  }
+  if (ui.googleBusy === 'in') {
+    return h('div', { class: 'google-box' },
+      h('div', { class: 'field-label' }, 'Finish signing in in your web browser'),
+      h('div', { class: 'field-hint' }, 'A Google page has opened in your web browser. Pick the Gmail account to send from and click Allow. Then come back here.'),
+      h('div', {}, h('button', { class: 'btn small', onclick: () => api.cancelGoogleSignIn() }, 'Cancel')));
+  }
+  if (g.signedIn) {
+    return h('div', { class: 'google-box' },
+      h('div', { class: 'google-who' },
+        h('div', {}, h('span', { class: 'field-label' }, 'Signed in as '), h('b', {}, g.email)),
+        h('button', { class: 'btn small', disabled: !!ui.googleBusy, onclick: googleSignOut }, ui.googleBusy === 'out' ? 'Signing out…' : 'Sign out')),
+      g.expired
+        ? h('div', { class: 'google-expired' },
+          h('div', { class: 'field-hint' }, 'Google has ended this sign-in, so emails can\'t be sent until you sign in again.'),
+          h('div', {}, googleButton()))
+        : h('div', { class: 'field-hint' }, 'Route sheets are sent from this Gmail address. The app can only send email. It cannot read your mail.'));
+  }
+  return h('div', { class: 'google-box' },
+    h('div', { class: 'field-label' }, 'Send from your Gmail'),
+    h('div', {}, googleButton()),
+    h('div', { class: 'field-hint' }, 'Opens Google in your web browser. Pick the Gmail account to send from and click Allow. The app can only send email. It cannot read your mail.'),
+    !s.canStorePassword ? h('div', { class: 'field-hint' }, "This computer can't store a sign-in securely, so this may not work here.") : null,
+    g.privacyUrl ? h('div', { class: 'field-hint' }, h('a', { href: g.privacyUrl, target: '_blank' }, 'Privacy policy')) : null);
+}
+
 function viewEmail() {
   const s = ui.emailSettings;
   const d = ui.emailDraft;
@@ -880,45 +1110,75 @@ function viewEmail() {
     h('input', { class: 'input', value: d[key] ?? '', oninput: (e) => { d[key] = e.target.value; }, ...props }),
     hint ? h('span', { class: 'field-hint' }, hint) : null);
 
+  const g = s.google;
+  const viaGoogle = s.method === 'google';
   const status = s.problem
-    ? h('div', { class: 'callout warn' }, h('div', {}, h('b', {}, 'Not set up yet. '), s.problem))
-    : h('div', { class: 'callout ok' }, h('div', {}, h('b', {}, 'Email is set up. '), `Route sheets are sent from ${s.fromAddress}.`));
+    ? h('div', { class: 'callout warn' }, h('div', {}, h('b', {}, g.expired ? 'Sign in again. ' : 'Not set up yet. '), s.problem))
+    : h('div', { class: 'callout ok' }, h('div', {}, h('b', {}, 'Email is set up. '),
+      `Route sheets are sent from ${s.sender} ${viaGoogle ? 'using your Google sign-in' : 'using the App Password'}.`));
+
+  // The App Password way is tucked away unless it is the one in use.
+  const advanced = h('details', { open: !g.available || (!viaGoogle && (!!s.fromAddress || s.hasPassword)) },
+    h('summary', { class: 'faint', style: 'cursor:pointer' }, 'Advanced: use an App Password instead'),
+    h('div', { class: 'form', style: 'padding:12px 0 0' },
+      viaGoogle ? h('div', { class: 'field-hint' }, 'Not used while you are signed in with Google. If you sign out, the app goes back to these.') : null,
+      s.canStorePassword ? null : h('div', { class: 'callout warn' }, "This computer can't store passwords securely, so an App Password can't be saved here."),
+      field('fromAddress', 'Gmail address to send from', 'Drivers see this as the sender. It must be the Google account that made the App Password.', { type: 'email', placeholder: 'dispatch@gmail.com' }),
+      field('password', 'App Password', s.hasPassword
+        ? 'Saved and encrypted. Leave this blank to keep it, or type a new one to replace it.'
+        : 'The 16-letter App Password from Google (not your normal password).', { type: 'password', autocomplete: 'off', placeholder: s.hasPassword ? '•••• •••• •••• ••••' : 'abcd efgh ijkl mnop' }),
+      s.hasPassword ? h('div', {}, h('button', { class: 'link', onclick: () => saveEmail({ password: '', clearPassword: true }) }, 'Remove saved App Password')) : null,
+      field('smtpHost', 'Mail server (SMTP)', 'Gmail: smtp.gmail.com', { placeholder: 'smtp.gmail.com' }),
+      field('smtpPort', 'Port', 'Gmail: 587. Use 465 only if your provider says so.', { type: 'number', min: 1, max: 65535 }),
+      field('username', 'Login name (optional)', 'Leave blank to log in with the address above.', {})));
+  // Opening or closing it by hand survives the page being redrawn.
+  if (ui.emailAdvancedOpen != null) advanced.open = ui.emailAdvancedOpen;
+  advanced.addEventListener('toggle', () => { ui.emailAdvancedOpen = advanced.open; });
+
+  const appPasswordSteps = [
+    h('ol', { class: 'steps' },
+      h('li', {}, 'Sign in to the Gmail account you will send from.'),
+      h('li', {}, 'Turn on 2-Step Verification: Google Account → Security.'),
+      h('li', {}, 'Open ', h('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank' }, 'myaccount.google.com/apppasswords'), ', type a name like "Route Sheets" and click Create.'),
+      h('li', {}, 'Copy the 16-letter password Google shows. Open "Advanced" on this page, paste it in, and click Save.')),
+    h('div', { class: 'faint', style: 'font-size:12.5px' }, 'Already use the Weekly Performance App? You can use the same App Password, but you have to type it in here once.'),
+  ];
 
   return h('div', { class: 'email-view' },
     h('div', { class: 'section-head' }, h('div', {},
       h('h2', {}, 'Email settings'),
-      h('p', {}, 'Send each driver their route sheet straight from the app, using a Gmail account and a Gmail App Password.'))),
+      h('p', {}, g.available
+        ? 'Send each driver their route sheet straight from the app, from your own Gmail. Sign in with Google once and you are done.'
+        : 'Send each driver their route sheet straight from the app, using a Gmail account and a Gmail App Password.'))),
     status,
-    s.canStorePassword ? null : h('div', { class: 'callout warn', style: 'margin-top:12px' }, "This computer can't store passwords securely, so an App Password can't be saved here."),
     h('div', { class: 'email-grid section' },
       h('div', { class: 'panel form' },
-        field('fromAddress', 'Gmail address to send from', 'Drivers see this as the sender. It must be the Google account that made the App Password.', { type: 'email', placeholder: 'dispatch@gmail.com' }),
+        googleBox(s),
         field('fromName', 'Sender name (optional)', 'Shown next to the address, for example "Dispatch – XYZ1".', { placeholder: 'Dispatch' }),
-        field('password', 'App Password', s.hasPassword
-          ? 'Saved and encrypted. Leave this blank to keep it, or type a new one to replace it.'
-          : 'The 16-letter App Password from Google (not your normal password).', { type: 'password', autocomplete: 'off', placeholder: s.hasPassword ? '•••• •••• •••• ••••' : 'abcd efgh ijkl mnop' }),
-        s.hasPassword ? h('div', {}, h('button', { class: 'link', onclick: () => saveEmail({ password: '', clearPassword: true }) }, 'Remove saved App Password')) : null,
         field('bcc', 'Send me a copy (optional)', 'Every route sheet email is also BCC\'d to this address, so you have a record.', { type: 'email', placeholder: 'you@example.com' }),
-        h('details', {},
-          h('summary', { class: 'faint', style: 'cursor:pointer' }, 'Advanced: other email providers'),
-          h('div', { class: 'form', style: 'padding:12px 0 0' },
-            field('smtpHost', 'Mail server (SMTP)', 'Gmail: smtp.gmail.com', { placeholder: 'smtp.gmail.com' }),
-            field('smtpPort', 'Port', 'Gmail: 587. Use 465 only if your provider says so.', { type: 'number', min: 1, max: 65535 }),
-            field('username', 'Login name (optional)', 'Leave blank to log in with the address above.', {}))),
+        advanced,
         h('div', { class: 'toolbar', style: 'margin-top:4px' },
           h('button', { class: 'btn primary', onclick: () => saveEmail() }, 'Save'),
           h('span', { style: 'flex:1' }),
-          h('input', { class: 'input', style: 'width:220px', type: 'email', placeholder: s.fromAddress || 'Send test to…', value: d.testTo || '', oninput: (e) => { d.testTo = e.target.value; } }),
+          h('input', { class: 'input', style: 'width:220px', type: 'email', placeholder: s.sender || 'Send test to…', value: d.testTo || '', oninput: (e) => { d.testTo = e.target.value; } }),
           h('button', { class: 'btn', disabled: ui.testing, onclick: sendTest }, ui.testing ? 'Sending test…' : 'Send test email'))),
-      h('div', { class: 'panel facts' },
-        h('div', { class: 'question' }, 'Getting a Gmail App Password'),
-        h('ol', { class: 'steps' },
-          h('li', {}, 'Sign in to the Gmail account you will send from.'),
-          h('li', {}, 'Turn on 2-Step Verification: Google Account → Security.'),
-          h('li', {}, 'Open ', h('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank' }, 'myaccount.google.com/apppasswords'), ', type a name like "Route Sheets" and click Create.'),
-          h('li', {}, 'Copy the 16-letter password Google shows, paste it here, and click Save.')),
-        h('div', { class: 'faint', style: 'font-size:12.5px' }, 'Already use the Weekly Performance App? You can use the same App Password, but you have to type it in here once.'),
-        h('div', { class: 'faint', style: 'font-size:12.5px' }, 'The password is encrypted and only works for your Windows account on this computer. Gmail allows about 500 emails a day.'))));
+      g.available
+        ? h('div', { class: 'panel facts' },
+          h('div', { class: 'question' }, 'Signing in with Google'),
+          h('ol', { class: 'steps' },
+            h('li', {}, 'Click "Sign in with Google". Google opens in your web browser.'),
+            h('li', {}, 'Pick the Gmail account the route sheets should come from.'),
+            h('li', {}, 'Google asks if the app may send email for you. Make sure that box is ticked and click Allow or Continue.'),
+            h('li', {}, 'Come back here and click "Send test email".')),
+          h('div', { class: 'faint', style: 'font-size:12.5px' }, 'The app never sees your Google password and cannot read your mail. The sign-in is encrypted and only works for your Windows account on this computer. Click Sign out to remove it. Gmail allows about 500 emails a day.'),
+          h('div', { class: 'faint', style: 'font-size:12.5px' }, 'If you have both, the app sends with your Google sign-in. The App Password is only used when you are signed out.'),
+          h('details', {},
+            h('summary', { class: 'faint', style: 'cursor:pointer' }, 'The other way: a Gmail App Password'),
+            h('div', { style: 'padding-top:10px; display:flex; flex-direction:column; gap:10px' }, appPasswordSteps)))
+        : h('div', { class: 'panel facts' },
+          h('div', { class: 'question' }, 'Getting a Gmail App Password'),
+          appPasswordSteps,
+          h('div', { class: 'faint', style: 'font-size:12.5px' }, 'The password is encrypted and only works for your Windows account on this computer. Gmail allows about 500 emails a day.'))));
 }
 
 // ---------- display (theme, text size, contrast), drag & drop, boot ----------

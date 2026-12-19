@@ -5,10 +5,13 @@ const fs = require('fs');
 const path = require('path');
 const { parseRouteSheetPdf } = require('./pdfParser');
 const { readTable, parseAssociates, parseRoutes, parseCsvRows } = require('./tableParsers');
-const { distribute, STATES } = require('./matcher');
+const { distribute, STATES, waveSortKey } = require('./matcher');
 const { buildRouteEmail, extractPages, safeFileName } = require('./exporter');
 const { renderEmailHtml, subjectFor, esc } = require('./emailRender');
 const mailer = require('./mailer');
+const googleAuth = require('./googleAuth');
+const gmailApi = require('./gmailApi');
+const { privacyPolicyUrl } = require('./googleConfig');
 const { compareVersions, notesBetween } = require('./releaseNotes');
 
 const DRAFT_ID = 'draft';
@@ -64,13 +67,23 @@ async function detectKind(filePath, buffer) {
 class Service {
   /**
    * @param {Store} store
-   * @param {{secrets?: {available():boolean, encrypt(s:string):string, decrypt(s:string):string}, createTransport?: Function}} [options]
-   *   secrets encrypts the email App Password (Electron safeStorage in the app); createTransport is nodemailer's, swappable in tests.
+   * @param {{secrets?: {available():boolean, encrypt(s:string):string, decrypt(s:string):string}, createTransport?: Function,
+   *   google?: {clientId:string, clientSecret?:string}, openBrowser?: (url:string)=>any, fetch?: Function}} [options]
+   *   secrets encrypts the email App Password and the Google sign-in (Electron safeStorage in the app);
+   *   createTransport is nodemailer's, swappable in tests. google holds this build's Google client ID
+   *   (see googleConfig.js); without one, "Sign in with Google" is not offered. openBrowser opens the
+   *   system web browser for the sign-in, and fetch talks to Google; both are swappable in tests.
    */
   constructor(store, options = {}) {
     this.store = store;
     this.secrets = options.secrets || null;
     this.createTransport = options.createTransport || null;
+    this.google = options.google && options.google.clientId ? { clientId: options.google.clientId, clientSecret: options.google.clientSecret || '' } : null;
+    this.openBrowser = options.openBrowser || null;
+    this.fetch = options.fetch || ((...args) => fetch(...args));
+    // The short-lived Google access token is kept in memory only, never on disk.
+    this.googleAccess = null;
+    this.googleSignInAbort = null;
     this.sending = false;
     // Reopen the last run only if it is for today; older runs stay available under History.
     const last = store.getSettings().lastRunId;
@@ -88,9 +101,43 @@ class Service {
     this.store.setSettings({ lastRunId: this.run.id });
   }
 
+  /** The imported associates, with any email address changed in the app put in place of the imported one. */
   associates() {
     const a = this.store.getAssociates();
-    return a ? a.associates : [];
+    if (!a) return [];
+    const edits = this.store.getEmailEdits();
+    return a.associates.map((x) => (edits[x.transporterId]
+      ? { ...x, email: edits[x.transporterId].email, importedEmail: x.email, emailEdited: true }
+      : x));
+  }
+
+  /**
+   * Changes the email address of one associate. The change is kept when a new Associate Data
+   * file is imported, until that file has the same address (then it is no longer needed).
+   * Typing the imported address again removes the change.
+   */
+  setAssociateEmail(transporterId, email) {
+    const a = this.store.getAssociates();
+    const person = a && a.associates.find((x) => x.transporterId === transporterId);
+    if (!person) throw new Error(`Transporter ID ${transporterId} is not in the Associate Data.`);
+    const address = String(email || '').trim();
+    if (!address) throw new Error('Type an email address.');
+    if (!mailer.isEmail(address)) throw new Error(`"${address}" is not a valid email address. It should look like name@example.com.`);
+    const edits = { ...this.store.getEmailEdits() };
+    if (person.email && person.email.toLowerCase() === address.toLowerCase()) delete edits[transporterId];
+    else edits[transporterId] = { email: address, editedAt: new Date().toISOString() };
+    this.store.saveEmailEdits(edits);
+    return address;
+  }
+
+  /** Goes back to the email address from the imported Associate Data file. */
+  resetAssociateEmail(transporterId) {
+    const edits = { ...this.store.getEmailEdits() };
+    delete edits[transporterId];
+    this.store.saveEmailEdits(edits);
+    const a = this.store.getAssociates();
+    const person = a && a.associates.find((x) => x.transporterId === transporterId);
+    return person ? person.email : '';
   }
 
   distribution() {
@@ -121,7 +168,7 @@ class Service {
 
   state() {
     const a = this.store.getAssociates();
-    const list = a ? a.associates : [];
+    const list = this.associates();
     return {
       associates: list,
       associatesMeta: a
@@ -132,6 +179,7 @@ class Service {
             active: list.filter((x) => x.status === 'ACTIVE').length,
             inactive: list.filter((x) => x.status !== 'ACTIVE').length,
             missingEmail: list.filter((x) => !x.email).length,
+            editedEmail: list.filter((x) => x.emailEdited).length,
             warnings: a.warnings || [],
             // When this import is a month old and a newer Associate Data file should be imported.
             refreshDueAt: addMonth(a.importedAt),
@@ -154,7 +202,7 @@ class Service {
         wavePads: this.wavePads(),
       },
       distribution: this.distribution(),
-      email: { problem: this.emailProblem(), fromAddress: this.emailConfig().fromAddress, sending: this.sending, unsent: this.unsentRoutes().length },
+      email: { problem: this.emailProblem(), method: this.emailMethod(), fromAddress: this.emailSender(), sending: this.sending, unsent: this.unsentRoutes().length },
     };
   }
 
@@ -168,7 +216,16 @@ class Service {
       const { associates, warnings } = parseAssociates(await readTable(filePath, buffer));
       if (!associates.length) throw new Error(`No associates were found in ${fileName}.`);
       this.store.saveAssociates({ fileName, importedAt, associates, warnings });
-      return { kind, message: `Imported ${associates.length} associates from ${fileName}.`, warnings };
+      // Email changes made in the app stay, unless the new file already has that address.
+      const edits = { ...this.store.getEmailEdits() };
+      for (const [id, e] of Object.entries(edits)) {
+        const x = associates.find((p) => p.transporterId === id);
+        if (x && x.email && x.email.toLowerCase() === String(e.email).toLowerCase()) delete edits[id];
+      }
+      this.store.saveEmailEdits(edits);
+      const kept = associates.filter((x) => edits[x.transporterId]).length;
+      const keptNote = kept ? ` Kept ${kept === 1 ? '1 email address' : `${kept} email addresses`} you changed in the app.` : '';
+      return { kind, message: `Imported ${associates.length} associates from ${fileName}.${keptNote}`, warnings };
     }
 
     if (kind === 'routes') {
@@ -247,9 +304,24 @@ class Service {
   }
 
   markSent(routeCode, how) {
-    if (how) this.run.sent[routeCode] = { how, at: new Date().toISOString() };
-    else delete this.run.sent[routeCode];
+    if (how) {
+      this.run.sent[routeCode] = { how, at: new Date().toISOString(), ...this.sentDetails(routeCode) };
+      if (this.run.failed) delete this.run.failed[routeCode];
+    } else delete this.run.sent[routeCode];
     this.persist();
+  }
+
+  /** Who a route went to and which pad it showed, kept with its sent mark so History can show it later. */
+  sentDetails(routeCode, route = this.routeResult(routeCode)) {
+    const sheet = this.sheet(routeCode);
+    return { names: route ? route.recipients.map((p) => p.name) : [], pad: (sheet && sheet.pad) || null };
+  }
+
+  /** A summary of what happened in a saved run, for the History page. */
+  runSummary(id) {
+    const run = id === this.run.id ? this.run : this.store.loadRun(id);
+    if (!run) throw new Error('That run could not be found.');
+    return summarizeRun(run, distribute({ sheets: run.sheets, routes: run.routes, associates: this.associates(), decisions: run.decisions, wavePads: run.wavePads || {} }));
   }
 
   loadRun(id) {
@@ -374,13 +446,159 @@ class Service {
     }
   }
 
+  // Two ways to send: 'google' (signed in with Google, sent through the Gmail API) and 'smtp'
+  // (an App Password). Google wins whenever this PC has a Google sign-in, even one that has
+  // expired: the app then asks the person to sign in again rather than quietly sending from a
+  // different address. Signing out goes back to the App Password.
+
+  /** True when this build has a Google client ID, so "Sign in with Google" can be offered. */
+  googleAvailable() {
+    return !!this.google;
+  }
+
+  /** The Google account signed in on this PC: { email, expired } or null. */
+  googleAccount() {
+    const a = this.store.getSettings().googleAccount;
+    if (!this.googleAvailable() || !a || !a.email) return null;
+    return { email: a.email, expired: !!a.expired || !this.googleRefreshToken() };
+  }
+
+  /** The saved Google refresh token, decrypted. "" if none is saved or it can't be decrypted (e.g. settings copied from another PC). */
+  googleRefreshToken() {
+    const blob = this.store.getSettings().googleRefreshToken;
+    if (!blob || !this.secrets) return '';
+    try {
+      return this.secrets.decrypt(blob) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** 'google' or 'smtp': how route sheets are sent right now. */
+  emailMethod() {
+    return this.googleAccount() ? 'google' : 'smtp';
+  }
+
+  /** The address drivers see as the sender. */
+  emailSender() {
+    const account = this.googleAccount();
+    return account ? account.email : this.emailConfig().fromAddress;
+  }
+
+  /** The saved settings with the From address of whichever way of sending is in use. */
+  activeEmailConfig() {
+    return { ...this.emailConfig(), fromAddress: this.emailSender() };
+  }
+
   /** null when email is ready to use, otherwise what still needs setting up. */
   emailProblem() {
-    return mailer.validateConfig(this.emailConfig(), this.emailPassword());
+    const config = this.emailConfig();
+    const account = this.googleAccount();
+    if (account) {
+      if (account.expired) return googleAuth.SIGN_IN_AGAIN;
+      if (config.bcc && !mailer.isEmail(config.bcc)) return `The BCC address "${config.bcc}" is not a valid email address.`;
+      return null;
+    }
+    const password = this.emailPassword();
+    if (this.googleAvailable() && !config.fromAddress && !password) return 'You have not signed in with Google yet.';
+    return mailer.validateConfig(config, password);
   }
 
   emailSettings() {
-    return { ...this.emailConfig(), hasPassword: !!this.emailPassword(), canStorePassword: !!(this.secrets && this.secrets.available()), problem: this.emailProblem() };
+    const account = this.googleAccount();
+    const canStore = !!(this.secrets && this.secrets.available());
+    return {
+      ...this.emailConfig(),
+      hasPassword: !!this.emailPassword(),
+      canStorePassword: canStore,
+      problem: this.emailProblem(),
+      method: this.emailMethod(),
+      sender: this.emailSender(),
+      google: {
+        available: this.googleAvailable(),
+        signedIn: !!account,
+        email: account ? account.email : '',
+        expired: !!(account && account.expired),
+        privacyUrl: privacyPolicyUrl(),
+      },
+    };
+  }
+
+  /**
+   * Opens the web browser for Google sign-in and waits for the person to finish. The refresh
+   * token is saved encrypted, like the App Password. Returns the email settings, or null if the
+   * person cancelled.
+   */
+  async googleSignIn() {
+    if (!this.googleAvailable()) throw new Error('Sign in with Google is not available in this copy of the app. Use an App Password instead.');
+    if (!this.openBrowser) throw new Error('Sign in with Google needs a web browser, and none is available here.');
+    if (!this.secrets || !this.secrets.available()) throw new Error("This computer can't store a Google sign-in securely, so Sign in with Google can't be used here.");
+    if (this.sending) throw new Error('Wait for the emails to finish sending before signing in.');
+    if (this.googleSignInAbort) throw new Error('Google sign-in is already open in your web browser. Finish it there, or click Cancel first.');
+    const abort = new AbortController();
+    this.googleSignInAbort = abort;
+    try {
+      const before = this.googleAccount();
+      const oldToken = this.googleRefreshToken();
+      const r = await googleAuth.signIn({ ...this.google, openBrowser: this.openBrowser, fetch: this.fetch, signal: abort.signal });
+      this.store.setSettings({ googleAccount: { email: r.email }, googleRefreshToken: this.secrets.encrypt(r.refreshToken) });
+      this.googleAccess = { token: r.accessToken, expiresAt: r.expiresAt };
+      // Switching to a different Google account: the old account should forget the app. (Not done for
+      // the same account, where revoking the old sign-in would also end the new one.)
+      if (oldToken && before && before.email.toLowerCase() !== r.email.toLowerCase()) await googleAuth.revokeToken({ token: oldToken, fetch: this.fetch });
+      return this.emailSettings();
+    } catch (err) {
+      if (err && err.code === 'CANCELLED') return null;
+      throw err;
+    } finally {
+      this.googleSignInAbort = null;
+    }
+  }
+
+  /** Stops a sign-in that is waiting on the web browser. */
+  cancelGoogleSignIn() {
+    if (this.googleSignInAbort) this.googleSignInAbort.abort();
+    return true;
+  }
+
+  /** Signs out: asks Google to forget the app's access (best effort) and deletes the sign-in from this PC. */
+  async googleSignOut() {
+    if (this.sending) throw new Error('Wait for the emails to finish sending before signing out.');
+    const token = this.googleRefreshToken() || (this.googleAccess && this.googleAccess.token) || '';
+    // Delete locally first, so the PC is signed out even if Google can't be reached.
+    this.store.setSettings({ googleAccount: null, googleRefreshToken: '' });
+    this.googleAccess = null;
+    if (token) await googleAuth.revokeToken({ token, fetch: this.fetch });
+    return this.emailSettings();
+  }
+
+  /**
+   * A Google access token that is good for at least another minute, refreshed when needed.
+   * If Google no longer accepts the saved sign-in, it is removed and the person is told to sign in again.
+   */
+  async googleAccessToken({ force = false } = {}) {
+    const account = this.googleAccount();
+    if (!account || account.expired) throw Object.assign(new Error(googleAuth.SIGN_IN_AGAIN), { plain: true });
+    if (!force && this.googleAccess && this.googleAccess.expiresAt - Date.now() > 60000) return this.googleAccess.token;
+    this.googleAccess = null;
+    try {
+      const r = await googleAuth.refreshAccessToken({ ...this.google, refreshToken: this.googleRefreshToken(), fetch: this.fetch });
+      this.googleAccess = { token: r.accessToken, expiresAt: r.expiresAt };
+      return r.accessToken;
+    } catch (err) {
+      if (err && err.code === 'SIGN_IN_AGAIN') {
+        this.store.setSettings({ googleAccount: { email: account.email, expired: true }, googleRefreshToken: '' });
+      }
+      throw err;
+    }
+  }
+
+  /** Opens a sending session ({ send, close }) for whichever way of sending is in use. Throws plain words if it can't. */
+  async openEmailSession() {
+    if (this.emailMethod() === 'google') {
+      return gmailApi.openSession({ getAccessToken: (o) => this.googleAccessToken(o), fetch: this.fetch });
+    }
+    return mailer.openSession(this.emailConfig(), this.emailPassword(), this.createTransport);
   }
 
   /** Saves the email settings. `password` replaces the saved App Password when given; `clearPassword` removes it. */
@@ -410,21 +628,52 @@ class Service {
     return null;
   }
 
+  /**
+   * What "Email all" is about to send, grouped by wave, with the pad each wave's emails will show.
+   * Shown to the user before sending so a pad typed in the wrong box is caught in time.
+   */
+  sendPlan(codes = this.unsentRoutes()) {
+    const routes = this.distribution().routes;
+    const byCode = new Map(routes.map((r) => [r.routeCode, r]));
+    const waves = new Map();
+    for (const code of codes) {
+      const r = byCode.get(code);
+      const waveTime = (r && r.sheet && r.sheet.waveTime) || null;
+      const key = waveTime || '';
+      if (!waves.has(key)) waves.set(key, { waveTime, pad: waveTime ? this.padFor(waveTime) : null, routes: [] });
+      waves.get(key).routes.push(code);
+    }
+    const ready = routes.filter((r) => r.state === STATES.READY);
+    const list = [...waves.values()].sort((a, b) => waveSortKey(a.waveTime).localeCompare(waveSortKey(b.waveTime)));
+    // The same pad typed for two waves is allowed, but it is the usual sign of a typo, so it is pointed out.
+    const padCount = new Map();
+    for (const w of list) if (w.pad) padCount.set(w.pad, (padCount.get(w.pad) || 0) + 1);
+    for (const w of list) w.sharedPad = !!w.pad && padCount.get(w.pad) > 1;
+    return {
+      total: codes.length,
+      waves: list,
+      missingPads: list.filter((w) => !w.pad).reduce((n, w) => n + w.routes.length, 0),
+      alreadySent: ready.filter((r) => this.run.sent[r.routeCode]).length,
+      cantSend: ready.filter((r) => !this.run.sent[r.routeCode] && this.sendProblem(r)).length,
+      fromAddress: this.emailConfig().fromAddress,
+    };
+  }
+
   /** Routes "Email all" would send: ready, with an email address, and not already marked sent. */
   unsentRoutes() {
     return this.distribution().routes.filter((r) => !this.run.sent[r.routeCode] && !this.sendProblem(r)).map((r) => r.routeCode);
   }
 
   /**
-   * Emails each route sheet to its driver(s) over one signed-in connection. Throws before sending
-   * anything if email isn't set up or the login fails. Each success is saved as sent right away.
+   * Emails each route sheet to its driver(s) over one signed-in connection (Gmail API when signed
+   * in with Google, otherwise SMTP). Throws before sending anything if email isn't set up or the login fails. Each success is saved as sent right away.
    * @returns {Promise<{sent:string[], failed:{routeCode:string,error:string}[], skipped:{routeCode:string,reason:string}[]}>}
    */
   async emailRoutes(routeCodes, onProgress = () => {}) {
     if (this.sending) throw new Error('Route sheets are already being sent. Wait for that to finish.');
-    const config = this.emailConfig();
-    const password = this.emailPassword();
-    const problem = mailer.validateConfig(config, password);
+    const config = this.activeEmailConfig();
+    const problem = this.emailProblem();
+    if (problem === googleAuth.SIGN_IN_AGAIN) throw new Error(problem);
     if (problem) throw new Error(`Email isn't set up yet: ${problem} Open Email settings to finish setting it up.`);
 
     this.sending = true;
@@ -446,6 +695,7 @@ class Service {
         jobs.push({
           routeCode: code,
           to: route.recipients.map((p) => p.email),
+          details: this.sentDetails(code, route),
           message: mailer.buildMessage(config, {
             to: route.recipients.map((p) => ({ name: p.name, address: p.email })),
             subject: e.subject,
@@ -458,16 +708,19 @@ class Service {
       if (!jobs.length) return result;
 
       onProgress({ done: 0, total: jobs.length });
-      session = await mailer.openSession(config, password, this.createTransport);
+      session = await this.openEmailSession();
       for (const [i, job] of jobs.entries()) {
         const r = await session.send(job.message);
         if (r.ok) {
-          run.sent[job.routeCode] = { how: 'emailed', at: new Date().toISOString(), to: job.to };
-          this.store.saveRun(run);
+          run.sent[job.routeCode] = { how: 'emailed', at: new Date().toISOString(), to: job.to, ...job.details };
+          if (run.failed) delete run.failed[job.routeCode];
           result.sent.push(job.routeCode);
         } else {
+          // Kept so the run's summary on History can show which emails did not go out, and why.
+          run.failed = { ...run.failed, [job.routeCode]: { at: new Date().toISOString(), to: job.to, error: r.error } };
           result.failed.push({ routeCode: job.routeCode, error: r.error });
         }
+        this.store.saveRun(run);
         onProgress({ done: i + 1, total: jobs.length, routeCode: job.routeCode });
       }
       return result;
@@ -479,13 +732,12 @@ class Service {
 
   /** Sends a short test message (no attachment) to confirm the login works. */
   async sendTestEmail(to) {
-    const config = this.emailConfig();
-    const password = this.emailPassword();
-    const problem = mailer.validateConfig(config, password);
+    const config = this.activeEmailConfig();
+    const problem = this.emailProblem();
     if (problem) throw new Error(problem);
     const address = String(to || config.fromAddress).trim();
     if (!mailer.isEmail(address)) throw new Error(`"${address}" is not a valid email address.`);
-    const session = await mailer.openSession(config, password, this.createTransport);
+    const session = await this.openEmailSession();
     try {
       const r = await session.send(mailer.buildTestMessage(config, address));
       if (!r.ok) throw new Error(r.error);
@@ -529,6 +781,65 @@ const STATE_LABEL = {
   skipped: 'Not sending',
 };
 
+const SENT_HOW = { emailed: 'Emailed', copied: 'Copied', draft: 'Email draft opened', 'mail-app': 'Mail app opened', manual: 'Marked as sent' };
+
+/**
+ * What happened in a run: each wave with its pad and routes, what was sent (and how, when, to whom,
+ * with which pad), what failed or was not sent, and pages or routes that had a problem.
+ * Names come from the sent mark when it has them; older marks fall back to today's matching.
+ */
+function summarizeRun(run, dist) {
+  const sent = run.sent || {};
+  const failed = run.failed || {};
+  const pads = run.wavePads || {};
+  const routes = dist.routes.map((r) => {
+    const s = sent[r.routeCode];
+    const f = !s && failed[r.routeCode];
+    const out = {
+      routeCode: r.routeCode,
+      waveTime: (r.sheet && r.sheet.waveTime) || null,
+      staging: (r.sheet && r.sheet.staging) || null,
+      names: s && s.names && s.names.length ? s.names : r.recipients.map((p) => p.name),
+      result: s ? 'sent' : f ? 'failed' : 'not-sent',
+    };
+    if (s) Object.assign(out, { how: SENT_HOW[s.how] || 'Sent', at: s.at, to: s.to || [], padSent: s.pad === undefined ? undefined : s.pad });
+    else if (f) Object.assign(out, { at: f.at, to: f.to || [], error: f.error });
+    else out.reason = r.state === STATES.READY ? (r.recipients.some((p) => !p.email) ? 'No email on file' : 'Ready, but not sent') : STATE_LABEL[r.state];
+    return out;
+  });
+  const waveKey = (w) => {
+    const m = String(w || '').match(/(\d+):(\d+)\s*([AP])M/i);
+    if (!m) return `99${w || ''}`;
+    const h = (Number(m[1]) % 12) + (m[3].toUpperCase() === 'P' ? 12 : 0);
+    return `${String(h).padStart(2, '0')}:${m[2]}`;
+  };
+  const waveTimes = [...new Set(routes.map((r) => r.waveTime))].sort((a, b) => waveKey(a).localeCompare(waveKey(b)));
+  const waves = waveTimes.map((w) => ({
+    waveTime: w,
+    pad: (w && pads[w]) || null,
+    routes: routes.filter((r) => r.waveTime === w).sort((a, b) => a.routeCode.localeCompare(b.routeCode, undefined, { numeric: true })),
+  }));
+  const problems = [
+    ...((run.pdf && run.pdf.warnings) || []),
+    ...run.sheets.filter((s) => s.check && !s.check.ok).map((s) => `${s.routeCode}: the app couldn't read the tables on its page.`),
+    ...dist.routes.filter((r) => r.state === STATES.NO_SHEET).map((r) => `${r.routeCode} is on the Routes file but has no page in the PDF.`),
+    ...dist.routes.filter((r) => r.hasSheet && !r.onRoutesFile && run.routes.length > 0).map((r) => `${r.routeCode} has a page in the PDF but is not on the Routes file.`),
+    ...waves.filter((w) => w.waveTime && !w.pad).map((w) => `No pad was typed for the ${w.waveTime} wave.`),
+    ...routes.filter((r) => r.padSent !== undefined && r.padSent !== (pads[r.waveTime] || null)).map((r) => `${r.routeCode} was sent with ${r.padSent ? `pad ${r.padSent}` : 'no pad'}, but the ${r.waveTime} wave's pad is now ${pads[r.waveTime] || 'blank'}.`),
+  ];
+  const count = (k) => routes.filter((r) => r.result === k).length;
+  return {
+    id: run.id,
+    label: runLabel(run),
+    pdf: run.pdf ? { fileName: run.pdf.fileName, importedAt: run.pdf.importedAt, pages: run.pdf.pageCount } : null,
+    routesFile: run.routesFile ? { fileName: run.routesFile.fileName, importedAt: run.routesFile.importedAt } : null,
+    counts: { routes: routes.length, emailed: routes.filter((r) => r.how === 'Emailed').length, sentOther: routes.filter((r) => r.result === 'sent' && r.how !== 'Emailed').length, failed: count('failed'), notSent: count('not-sent') },
+    waves,
+    notReceiving: dist.people.notReceiving.map((p) => ({ name: p.name, reason: p.routes.map((x) => x.reason).join('; ') })),
+    problems,
+  };
+}
+
 function renderSummaryHtml(run, dist) {
   const row = (cells) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`;
   const routes = dist.routes.map((r) => row([
@@ -568,4 +879,4 @@ function renderSummaryCsv(dist) {
   return lines.join('\r\n');
 }
 
-module.exports = { Service, runIdFor, runLabel, detectKind, renderSummaryHtml, addMonth, STATE_LABEL, DRAFT_ID };
+module.exports = { Service, runIdFor, runLabel, detectKind, renderSummaryHtml, summarizeRun, addMonth, STATE_LABEL, DRAFT_ID };

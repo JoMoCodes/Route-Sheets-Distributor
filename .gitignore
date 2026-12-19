@@ -9,3 +9,5 @@ Thumbs.db
 AssociateData*.csv
 Routes_*.csv
 *.eml
+# Google sign-in details for this build (see google-oauth.config.example.json). Never commit.
+google-oauth.config.json

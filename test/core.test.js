@@ -399,6 +399,50 @@ test('Email all: sends one email per ready route with its PDF page, marks each s
   }
 });
 
+test('History summary: shows each wave with its pad, what was sent with which pad, what failed and what was not sent', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  const t = fakeTransport({ fail: ['eve@example.com'] });
+  try {
+    const { sv } = await serviceWithRun(dir, t);
+    sv.saveEmailSettings({ fromAddress: 'dispatch@gmail.com', password: 'pw' });
+    const waves = sv.distribution().waves;
+    for (const [i, w] of waves.entries()) sv.setWavePad(w.waveTime, String(i + 1));
+    sv.setDecision('CX107', { recipients: ['EEEE5555'], manual: true }); // Eve's mailbox rejects
+    await sv.emailRoutes(sv.unsentRoutes());
+    sv.markSent('CX103', 'copied');
+
+    const sum = sv.runSummary(sv.run.id);
+    assert.equal(sum.label, sv.state().run.label);
+    assert.deepEqual(sum.waves.map((w) => w.pad).filter(Boolean), waves.map((_, i) => String(i + 1)));
+    const all = sum.waves.flatMap((w) => w.routes);
+    const r101 = all.find((r) => r.routeCode === 'CX101');
+    assert.equal(r101.result, 'sent');
+    assert.equal(r101.how, 'Emailed');
+    assert.deepEqual(r101.names, ['Alice Marie Driver']);
+    assert.deepEqual(r101.to, ['alice@example.com']);
+    assert.equal(r101.padSent, sum.waves.find((w) => w.waveTime === r101.waveTime).pad, 'the pad that went out is kept');
+    const r107 = all.find((r) => r.routeCode === 'CX107');
+    assert.equal(r107.result, 'failed');
+    assert.match(r107.error, /refused the address/);
+    assert.equal(all.find((r) => r.routeCode === 'CX103').how, 'Copied');
+    assert.equal(sum.counts.failed, 1);
+    assert.equal(sum.counts.sentOther, 1);
+    assert.equal(sum.counts.emailed + sum.counts.sentOther + sum.counts.failed + sum.counts.notSent, sum.counts.routes);
+
+    // Changing a pad after sending is called out, so a wrong pad can be traced.
+    sv.setWavePad(r101.waveTime, '9');
+    assert.ok(sv.runSummary(sv.run.id).problems.some((p) => p.startsWith('CX101 was sent with pad')));
+
+    // A failed send that later goes through is no longer listed as failed.
+    t.log.sent.length = 0;
+    sv.markSent('CX107', 'manual');
+    assert.equal(sv.runSummary(sv.run.id).counts.failed, 0);
+    assert.throws(() => sv.runSummary('nope'), /could not be found/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Email all: a rejected login stops the batch before anything is sent', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
   const t = fakeTransport({ authFail: true });
@@ -673,6 +717,21 @@ test('Service: pads are saved with the run, trimmed, cleared with a blank, and p
     assert.deepEqual(reopened.wavePads(), {});
     assert.equal(reopened.sheet('CX101').pad, null);
 
+    // "Email all" first shows each wave, earliest first, with the pad its emails will carry.
+    const plan = sv.sendPlan(['CX103', 'CX101', 'CX102']);
+    assert.equal(plan.total, 3);
+    assert.deepEqual(plan.waves.map((w) => [w.waveTime, w.pad, w.routes, w.sharedPad]),
+      [['09:50 AM', '4', ['CX101'], false], ['09:55 AM', 'B12', ['CX103', 'CX102'], false]]);
+    assert.equal(plan.missingPads, 0);
+    // The same pad on two waves is flagged; a wave with no pad is counted.
+    sv.setWavePad('09:55 AM', '4');
+    assert.deepEqual(sv.sendPlan(['CX101', 'CX102']).waves.map((w) => w.sharedPad), [true, true]);
+    sv.setWavePad('09:55 AM', '');
+    const gap = sv.sendPlan(['CX101', 'CX102', 'CX103']);
+    assert.equal(gap.missingPads, 2);
+    assert.deepEqual(gap.waves.map((w) => w.sharedPad), [false, false]);
+    sv.setWavePad('09:55 AM', 'B12');
+
     assert.equal(sv.setWavePad('09:50 AM', '   '), null);
     assert.deepEqual(sv.wavePads(), { '09:55 AM': 'B12' });
     const out = await sv.exportAll(path.join(dir, 'out'));
@@ -681,6 +740,50 @@ test('Service: pads are saved with the run, trimmed, cleared with a blank, and p
     assert.match(csv, /"CX102","STG\.A2\.1","09:55 AM","B12"/);
     assert.match(csv, /"CX101","STG\.A1\.1","09:50 AM",""/);
     assert.match(fs.readFileSync(path.join(out.folder, 'Distribution summary.html'), 'utf8'), /<th>Pad<\/th>/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Associates: an email changed in the app is used, checked, and kept across imports', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const file = path.join(dir, 'AssociateData.csv');
+    fs.writeFileSync(file, ASSOCIATES_CSV);
+    const store = new Store(path.join(dir, 'data'));
+    const sv = new Service(store);
+    await sv.importFile(file);
+
+    assert.throws(() => sv.setAssociateEmail('CCCC3333', 'carol at example'), /not a valid email/);
+    assert.throws(() => sv.setAssociateEmail('CCCC3333', '  '), /Type an email/);
+    assert.throws(() => sv.setAssociateEmail('ZZZZ9999', 'z@example.com'), /not in the Associate Data/);
+
+    sv.setAssociateEmail('CCCC3333', ' carol@example.com ');
+    sv.setAssociateEmail('BBBB2222', 'bob.new@example.com');
+    const carol = sv.state().associates.find((x) => x.transporterId === 'CCCC3333');
+    assert.equal(carol.email, 'carol@example.com');
+    assert.equal(carol.emailEdited, true);
+    assert.equal(carol.importedEmail, '');
+    assert.equal(sv.state().associatesMeta.missingEmail, 0);
+    assert.equal(sv.state().associatesMeta.editedEmail, 2);
+
+    // Typing the imported address again removes the change.
+    sv.setAssociateEmail('BBBB2222', 'BOB@example.com');
+    assert.equal(sv.state().associates.find((x) => x.transporterId === 'BBBB2222').emailEdited, undefined);
+    sv.setAssociateEmail('BBBB2222', 'bob.new@example.com');
+
+    // A new import keeps both changes; once the file has Carol's address, her change is dropped.
+    const r1 = await new Service(store).importFile(file);
+    assert.match(r1.message, /Kept 2 email addresses/);
+    fs.writeFileSync(file, ASSOCIATES_CSV.replace('1/30/2032,,,,ACTIVE', '1/30/2032,,,carol@example.com,ACTIVE'));
+    const sv2 = new Service(store);
+    const r2 = await sv2.importFile(file);
+    assert.match(r2.message, /Kept 1 email address you/);
+    assert.deepEqual(Object.keys(store.getEmailEdits()), ['BBBB2222']);
+    assert.equal(sv2.associates().find((x) => x.transporterId === 'BBBB2222').email, 'bob.new@example.com');
+
+    assert.equal(sv2.resetAssociateEmail('BBBB2222'), 'bob@example.com');
+    assert.equal(sv2.associates().find((x) => x.transporterId === 'BBBB2222').email, 'bob@example.com');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
