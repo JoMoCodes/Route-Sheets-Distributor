@@ -13,13 +13,14 @@ Work through the steps in order. Steps marked **(Claude)** are ones Claude can d
 Google won't accept a free `something.vercel.app` address. You need a real domain.
 
 - [ ] Pick and buy a domain, about $10–15 a year. Examples: `routesheetdistributor.com`, `routesheets.app`. You can buy it in Vercel under **Domains**.
-- [ ] Pick a support email address that people can write to. It will appear on the website and on Google's sign-in screen. A free Gmail made just for this is fine, for example `routesheetdistributor@gmail.com`.
+- [x] Support email for the website: **support@deliverytrainer.com**. It forwards to your Gmail through ImprovMX.
+- [ ] On Google's sign-in screen, the support email must be your own Google account or a Google Group you manage. A forwarding address won't work there.
 
 ## 2. Put the website online (Claude)
 
 The pages are in the `website` folder: a home page, a privacy policy and terms of use.
 
-- [ ] Fill in the support email and today's date in the pages.
+- [x] Fill in the support email and today's date in the pages.
 - [ ] Create a Vercel project that serves the `website` folder.
 - [ ] Connect your domain to it.
 - [ ] Check these three pages open for anyone, without signing in:
@@ -45,7 +46,7 @@ Use the same Google account as in step 3.
   | Field | What to enter |
   |---|---|
   | App name | Route Sheet Distributor |
-  | User support email | your support email |
+  | User support email | your Gmail, or a Google Group you manage |
   | App logo | `website/icon.png`. Optional, but adding a logo means Google checks the brand too, which can add a few days. |
   | App home page | `https://YOUR-DOMAIN/` |
   | Privacy policy link | `https://YOUR-DOMAIN/privacy` |
