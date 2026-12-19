@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseRouteSheetPdf } = require('./pdfParser');
 const { readTable, parseAssociates, parseRoutes, parseCsvRows } = require('./tableParsers');
-const { distribute, STATES } = require('./matcher');
+const { distribute, STATES, waveSortKey } = require('./matcher');
 const { buildRouteEmail, extractPages, safeFileName } = require('./exporter');
 const { renderEmailHtml, subjectFor, esc } = require('./emailRender');
 const mailer = require('./mailer');
@@ -567,6 +567,37 @@ class Service {
     const bad = route.recipients.find((p) => !mailer.isEmail(p.email));
     if (bad) return `"${bad.email}" (${bad.name}) is not a valid email address.`;
     return null;
+  }
+
+  /**
+   * What "Email all" is about to send, grouped by wave, with the pad each wave's emails will show.
+   * Shown to the user before sending so a pad typed in the wrong box is caught in time.
+   */
+  sendPlan(codes = this.unsentRoutes()) {
+    const routes = this.distribution().routes;
+    const byCode = new Map(routes.map((r) => [r.routeCode, r]));
+    const waves = new Map();
+    for (const code of codes) {
+      const r = byCode.get(code);
+      const waveTime = (r && r.sheet && r.sheet.waveTime) || null;
+      const key = waveTime || '';
+      if (!waves.has(key)) waves.set(key, { waveTime, pad: waveTime ? this.padFor(waveTime) : null, routes: [] });
+      waves.get(key).routes.push(code);
+    }
+    const ready = routes.filter((r) => r.state === STATES.READY);
+    const list = [...waves.values()].sort((a, b) => waveSortKey(a.waveTime).localeCompare(waveSortKey(b.waveTime)));
+    // The same pad typed for two waves is allowed, but it is the usual sign of a typo, so it is pointed out.
+    const padCount = new Map();
+    for (const w of list) if (w.pad) padCount.set(w.pad, (padCount.get(w.pad) || 0) + 1);
+    for (const w of list) w.sharedPad = !!w.pad && padCount.get(w.pad) > 1;
+    return {
+      total: codes.length,
+      waves: list,
+      missingPads: list.filter((w) => !w.pad).reduce((n, w) => n + w.routes.length, 0),
+      alreadySent: ready.filter((r) => this.run.sent[r.routeCode]).length,
+      cantSend: ready.filter((r) => !this.run.sent[r.routeCode] && this.sendProblem(r)).length,
+      fromAddress: this.emailConfig().fromAddress,
+    };
   }
 
   /** Routes "Email all" would send: ready, with an email address, and not already marked sent. */

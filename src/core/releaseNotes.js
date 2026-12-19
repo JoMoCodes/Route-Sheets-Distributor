@@ -6,6 +6,17 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.3',
+    items: [
+      'Before "Email all" sends anything, a new "Check the pads before sending" window lists every wave with its pad in a big blue box. Press "Change pads" to fix one, or "Pads are right" to send.',
+      'That window warns you in yellow when a wave has no pad, or when the same pad is typed for two waves, which is often a typo.',
+      'The "Pad for each wave" box on the Distribute page now has a "Drivers will see" line, like "10:00 AM → Pad 2", so you can check every wave at a glance.',
+      'A wave with a pad now shows it in a blue box, and a short message tells you which wave got which pad each time you change one.',
+      'When you send one route sheet by itself, the message afterwards says which pad was on it.',
+      'If you typed a pad and quickly moved to the next box, what you typed could disappear. It now stays.',
+    ],
+  },
+  {
     version: '1.5.2',
     items: [
       "When the app finds a route's page but can't read the tables on it, the message on the Distribute page now says exactly that, and tells you to check the original page and send it so the driver uses the attached PDF. It used to say \"numbers did not add up\".",

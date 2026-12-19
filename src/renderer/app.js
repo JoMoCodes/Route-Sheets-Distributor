@@ -72,6 +72,7 @@ function render() {
   const scroll = view.scrollTop;
   // A box the user is typing in (marked data-focus) keeps the cursor after the page is redrawn.
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
+  const typed = focused && 'value' in document.activeElement ? document.activeElement.value : null;
   view.replaceChildren(
     { distribute: viewDistribute, sheets: viewSheets, associates: viewAssociates, history: viewHistory, email: viewEmail, features: viewFeatures, help: viewHelp }[ui.view](),
   );
@@ -79,6 +80,7 @@ function render() {
   if (focused) {
     const el = view.querySelector(`[data-focus="${CSS.escape(focused)}"]`);
     if (el) {
+      if (typed !== null && focused.startsWith('pad:')) el.value = typed;
       el.focus();
       if (typeof el.setSelectionRange === 'function') el.setSelectionRange(el.value.length, el.value.length);
     }
@@ -153,10 +155,49 @@ function needsEmailSetup() {
 
 async function emailAll() {
   if (needsEmailSetup()) return;
-  const r = await call('emailAll');
-  ui.sending = null;
-  render();
-  if (r.ok && r.result) reportSend(r.result);
+  const p = await api.sendPlan();
+  if (!p.ok) return toast(p.error, 'error');
+  showPadCheck(p.result, async () => {
+    const r = await call('emailAll', true);
+    ui.sending = null;
+    render();
+    if (r.ok && r.result) reportSend(r.result);
+  });
+}
+
+/**
+ * Before "Email all" sends anything, lists every wave with the pad its emails will show, in big
+ * blue boxes, so a pad typed in the wrong box is caught before drivers get it. Waves without a
+ * pad, and a pad typed for more than one wave, are called out in amber.
+ */
+function showPadCheck(plan, send) {
+  if (!plan.total) return toast(plan.alreadySent ? 'Every route sheet that is ready is already marked as sent.' : 'No route sheets are ready to email.', 'warn');
+  const left = [
+    plan.alreadySent ? `${plan.alreadySent} already marked as sent` : null,
+    plan.cantSend ? `${plan.cantSend} with no usable email address` : null,
+  ].filter(Boolean);
+  const shared = plan.waves.filter((w) => w.sharedPad);
+  const warnings = [
+    plan.missingPads ? `${plural(plan.missingPads, 'route sheet')} will go out with no pad.` : null,
+    shared.length ? `Pad ${[...new Set(shared.map((w) => w.pad))].join(', ')} is typed for more than one wave. Check that's right.` : null,
+  ].filter(Boolean);
+  const row = (w) => h('tr', { class: !w.pad || w.sharedPad ? 'pad-check-warn' : '' },
+    h('td', { class: 'pad-check-wave' }, w.waveTime || 'No wave time'),
+    h('td', {}, w.pad ? h('span', { class: 'pad-check-pad' }, w.pad) : h('span', { class: 'pad-check-none' }, 'No pad')),
+    h('td', { class: 'muted' }, plural(w.routes.length, 'route'), h('div', { class: 'pad-check-routes' }, w.routes.join(', '))));
+  showModal(h('div', { class: 'modal panel pad-check', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'padCheckTitle' },
+    h('h2', { id: 'padCheckTitle' }, 'Check the pads before sending'),
+    h('div', { class: 'modal-body' },
+      h('p', { style: 'margin:0' }, `Every driver in a wave sees the same pad on their email. Make sure each wave has the pad you meant.`),
+      h('table', { class: 'data pad-check-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Wave'), h('th', {}, 'Pad #'), h('th', {}, 'Route sheets'))),
+        h('tbody', {}, plan.waves.map(row))),
+      warnings.length ? h('div', { class: 'callout warn' }, h('div', {}, warnings.map((w) => h('div', {}, w)))) : null,
+      h('p', { class: 'muted', style: 'margin:0' }, `Each driver gets their own email from ${plan.fromAddress} with their route sheet and its PDF page.`
+        + (left.length ? ` Left out: ${left.join(', ')}.` : ''))),
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn', onclick: () => { closeModal(); go('distribute'); setTimeout(() => { const el = document.querySelector('.waves'); if (el) el.scrollIntoView({ block: 'center' }); }, 0); } }, 'Change pads'),
+      h('button', { class: 'btn primary', onclick: () => { closeModal(); send(); } }, `Pads are right, send ${plural(plan.total, 'email')}`))));
 }
 
 async function sendOne(routeCode) {
@@ -166,7 +207,9 @@ async function sendOne(routeCode) {
   render();
   if (r.ok && r.result) {
     const to = S.run.sent[routeCode] && S.run.sent[routeCode].to;
-    toast(`Emailed ${routeCode}${to && to.length ? ` to ${to.join(', ')}` : ''}.`, 'ok');
+    const r2 = S.distribution.routes.find((x) => x.routeCode === routeCode);
+    const pad = r2 && r2.sheet && r2.sheet.pad;
+    toast(`Emailed ${routeCode}${to && to.length ? ` to ${to.join(', ')}` : ''}${pad ? ` with Pad ${pad}` : ' with no pad'}.`, pad ? 'ok' : 'warn');
   }
 }
 
@@ -264,11 +307,21 @@ function wavePadsSection() {
   const waves = S.distribution.waves;
   if (!waves.length) return null;
   const missing = waves.filter((w) => !w.pad).length;
+  const save = (w, el) => {
+    const value = el.value.trim();
+    if (value === (w.pad || '')) return;
+    call('setWavePad', w.waveTime, value).then((r) => {
+      if (!r.ok) return;
+      toast(r.result ? `${w.waveTime} wave is now Pad ${r.result}. ${plural(w.routes, 'route sheet')} will show it.` : `${w.waveTime} wave has no pad now.`, r.result ? 'ok' : 'warn');
+    });
+  };
+  const summary = h('div', { class: 'pad-summary' }, h('span', { class: 'pad-summary-label' }, 'Drivers will see:'),
+    waves.map((w) => h('span', { class: `pad-chip ${w.pad ? '' : 'none'}` }, `${w.waveTime} → `, h('b', {}, w.pad ? `Pad ${w.pad}` : 'no pad'))));
   return section(
     'Pad for each wave',
     'Type the pad number next to each wave time. It shows in a blue box on every route sheet for that wave, so drivers know where to load.',
     missing ? badge(`${plural(missing, 'wave')} without a pad`, 'amber') : badge('Every wave has a pad', 'green'),
-    h('div', { class: 'panel waves' }, waves.map((w) => h('label', { class: `wave ${w.pad ? 'set' : ''}` },
+    h('div', { class: 'panel waves' }, summary, waves.map((w) => h('label', { class: `wave ${w.pad ? 'set' : ''}` },
       h('div', {},
         h('div', { class: 'wave-time' }, w.waveTime),
         h('div', { class: 'wave-routes' }, plural(w.routes, 'route'))),
@@ -277,7 +330,9 @@ function wavePadsSection() {
         h('input', {
           class: 'input pad-input', value: w.pad || '', placeholder: '?', maxLength: 10, autocomplete: 'off',
           'data-focus': `pad:${w.waveTime}`, 'aria-label': `Pad for the ${w.waveTime} wave`,
-          onchange: (e) => call('setWavePad', w.waveTime, e.target.value),
+          // Saved when the box is left (or Enter is pressed), so a pad is never saved into the wrong wave.
+          onblur: (e) => save(w, e.target),
+          onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         }))))));
 }
 
