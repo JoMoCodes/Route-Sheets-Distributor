@@ -257,6 +257,20 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .steps a { color: var(--accent); }
 
+/* Sign in with Google. The button follows Google's branding rules (their colors, not the app's). */
+.google-box { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.google-box a { color: var(--accent); }
+.google-who { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; word-break: break-all; }
+.google-expired { display: flex; flex-direction: column; gap: 8px; }
+.google-btn { display: inline-flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px; border-radius: 4px; cursor: pointer;
+  font: 500 14px/20px Roboto, "Segoe UI", Arial, sans-serif; letter-spacing: .25px; white-space: nowrap;
+  background: #131314; color: #e3e3e3; border: 1px solid #8e918f; }
+[data-theme="light"] .google-btn { background: #ffffff; color: #1f1f1f; border-color: #747775; }
+.google-btn:hover { filter: brightness(1.12); }
+[data-theme="light"] .google-btn:hover { filter: none; background: #f2f2f2; }
+.google-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.google-btn img { display: block; }
+
 @media (max-width: 1250px) {
   .email-grid { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
