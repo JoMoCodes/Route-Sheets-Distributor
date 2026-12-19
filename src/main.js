@@ -210,8 +210,12 @@ function registerIpc() {
     return out;
   });
 
-  handle('emailAll', async () => {
+  handle('sendPlan', () => service.sendPlan());
+
+  // `confirmed` is true when the user already said yes in the app's own "Check the pads" window.
+  handle('emailAll', async (confirmed) => {
     const codes = service.unsentRoutes();
+    if (confirmed && codes.length) return service.emailRoutes(codes, progress);
     const ready = service.distribution().routes.filter((r) => r.state === 'ready');
     const alreadySent = ready.filter((r) => service.run.sent[r.routeCode]).length;
     const cantSend = ready.filter((r) => !service.run.sent[r.routeCode] && service.sendProblem(r)).length;

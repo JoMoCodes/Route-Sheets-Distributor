@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   testEmail: call('testEmail'),
   sendEmail: call('sendEmail'),
   emailAll: call('emailAll'),
+  sendPlan: call('sendPlan'),
   onEmailProgress: (cb) => ipcRenderer.on('email-progress', (_e, p) => cb(p)),
   setTheme: call('setTheme'),
   getTheme: call('getTheme'),
