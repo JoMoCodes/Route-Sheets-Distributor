@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { Store } = require('./core/store');
 const { Service } = require('./core/service');
+const { loadGoogleConfig } = require('./core/googleConfig');
 const { safeFileName } = require('./core/exporter');
 const { notesBetween } = require('./core/releaseNotes');
 const { TEXT_SIZES, normalizeDisplay, zoomFor, stepTextSize } = require('./core/display');
@@ -190,6 +191,19 @@ function registerIpc() {
   handle('emailSettings', () => service.emailSettings());
   handle('saveEmailSettings', (input) => service.saveEmailSettings(input));
   handle('testEmail', (to) => service.sendTestEmail(to));
+  // Sign in with Google happens in the person's own web browser; the app comes back to the front when it ends.
+  handle('googleSignIn', async () => {
+    try {
+      return await service.googleSignIn();
+    } finally {
+      if (win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.focus();
+      }
+    }
+  });
+  handle('cancelGoogleSignIn', () => service.cancelGoogleSignIn());
+  handle('googleSignOut', () => service.googleSignOut());
 
   const SENT_HOW = { emailed: 'Emailed', copied: 'Copied', draft: 'Draft opened', 'mail-app': 'Mail app opened', manual: 'Marked sent' };
   const progress = (p) => { if (win && !win.isDestroyed()) win.webContents.send('email-progress', p); };
@@ -223,7 +237,7 @@ function registerIpc() {
     const r = await dialog.showMessageBox(win, {
       type: 'question', buttons: [`Send ${codes.length} emails`, 'Cancel'], defaultId: 1, cancelId: 1,
       message: `Email ${codes.length} route sheet${codes.length === 1 ? '' : 's'} now?`,
-      detail: `Each driver gets their own email from ${service.emailConfig().fromAddress} with their route sheet and its PDF page.`
+      detail: `Each driver gets their own email from ${service.emailSender()} with their route sheet and its PDF page.`
         + (left.length ? `\n\nLeft out: ${left.join(', ')}.` : ''),
     });
     if (r.response !== 0) return null;
@@ -265,14 +279,17 @@ function registerIpc() {
 
 app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('userData'), 'data'));
-  // The email App Password is encrypted with Electron safeStorage (Windows DPAPI, tied to this
-  // Windows user), so it is never written to settings.json in plain text.
+  // The email App Password and the Google sign-in are encrypted with Electron safeStorage (Windows
+  // DPAPI, tied to this Windows user), so they are never written to settings.json in plain text.
   service = new Service(store, {
     secrets: {
       available: () => safeStorage.isEncryptionAvailable(),
       encrypt: (plain) => safeStorage.encryptString(plain).toString('base64'),
       decrypt: (blob) => safeStorage.decryptString(Buffer.from(blob, 'base64')),
     },
+    // This build's Google client ID (empty when not configured; the app then offers only the App Password).
+    google: loadGoogleConfig(),
+    openBrowser: (url) => shell.openExternal(url),
   });
   registerIpc();
   createWindow();

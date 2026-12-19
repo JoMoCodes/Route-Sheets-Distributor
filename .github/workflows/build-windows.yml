@@ -60,6 +60,23 @@ jobs:
       - name: Test
         run: npm test
 
+      # "Sign in with Google" needs the app's Google client ID. It is kept in repository secrets,
+      # not in the code, and written here to a file that electron-builder packs into the app.
+      # Without the secrets (forks, or before they are set up) the app is built without the
+      # Google button and still works with an App Password.
+      - name: Add Google sign-in details
+        shell: bash
+        env:
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          if [ -z "$GOOGLE_OAUTH_CLIENT_ID" ]; then
+            echo "::notice::No GOOGLE_OAUTH_CLIENT_ID secret; this build will not offer Sign in with Google."
+            exit 0
+          fi
+          node -e "require('fs').writeFileSync('google-oauth.config.json', JSON.stringify({ clientId: process.env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '' }, null, 2))"
+          echo "Google sign-in details added."
+
       - name: Build installer and portable .exe
         run: npx electron-builder --win nsis portable --publish never
         env:
