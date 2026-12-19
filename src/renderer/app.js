@@ -22,7 +22,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---------- state ----------
 let S = null;
-const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
+const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
 
 const STATE_INFO = {
   ready: { label: 'Ready to send', tone: 'green' },
@@ -704,7 +704,7 @@ const HELP = {
   firstTime: [
     ['Open ', { go: 'distribute', text: 'Distribute' }, ' in the left menu.'],
     ['On the ', { b: 'Associate Data' }, ' box, click ', { b: 'Import…' }, ' and pick your driver list. Click the ', { b: '?' }, ' on the box to see where to download it.'],
-    ['Want to email sheets straight from the app? Open ', { go: 'email', text: 'Email settings' }, ' and follow the steps on the right of that page.'],
+    ['Want to email sheets straight from the app? Open ', { go: 'email', text: 'Email settings' }, ' and click ', { b: 'Sign in with Google' }, '. Pick your Gmail account in the web browser and click Allow.'],
     ['Click ', { b: 'Send test email' }, ' to check it works. Look in your inbox (and spam folder).'],
     ['You only do this once. Import the driver list again when someone new starts or an email changes.'],
   ],
@@ -786,8 +786,9 @@ const HELP = {
       q: 'Emails won\'t send',
       a: [
         ['Open ', { go: 'email', text: 'Email settings' }, '. A yellow box tells you what\'s missing.'],
-        ['Use a Gmail ', { b: 'App Password' }, ', not your normal Gmail password.'],
-        ['Click ', { b: 'Send test email' }, '. If it fails, make a new App Password and paste it in.'],
+        ['If it says to sign in again, click ', { b: 'Sign in with Google' }, ' there. Google sometimes ends a sign-in by itself.'],
+        ['Click ', { b: 'Send test email' }, ' to check it works.'],
+        ['Using an App Password instead? It must be the 16-letter Gmail ', { b: 'App Password' }, ', not your normal Gmail password. If the test fails, make a new one and paste it in.'],
         ['Check the computer is online.'],
         ['Gmail only lets you send about 500 emails a day.'],
       ],
@@ -926,6 +927,77 @@ async function sendTest() {
   if (r.ok) toast(`Settings saved and a test email was sent to ${r.result}. Check that inbox (and its spam folder).`, 'ok');
 }
 
+/** Takes in the result of signing in or out without losing what is typed in the other boxes. */
+function applyGoogleResult(settings) {
+  ui.emailSettings = settings;
+  if (ui.emailDraft) Object.assign(ui.emailDraft, { google: settings.google, method: settings.method, sender: settings.sender, problem: settings.problem });
+}
+
+async function googleSignIn() {
+  if (ui.googleBusy) return;
+  ui.googleBusy = 'in';
+  render();
+  const r = await call('googleSignIn');
+  ui.googleBusy = false;
+  if (r.ok && r.result) {
+    applyGoogleResult(r.result);
+    toast(`Signed in as ${r.result.google.email}. Route sheets will be sent from that address. Click "Send test email" to check it works.`, 'ok');
+  }
+  render();
+}
+
+async function googleSignOut() {
+  if (ui.googleBusy) return;
+  ui.googleBusy = 'out';
+  render();
+  const r = await call('googleSignOut');
+  ui.googleBusy = false;
+  if (r.ok && r.result) {
+    applyGoogleResult(r.result);
+    toast(r.result.problem ? 'Signed out of Google on this computer.' : `Signed out of Google. Route sheets are now sent from ${r.result.sender} with the App Password.`, 'ok');
+  }
+  render();
+}
+
+/** The "Sign in with Google" button, drawn to Google's guidelines: their "G" mark, their wording, light or dark. */
+function googleButton(label = 'Sign in with Google') {
+  return h('button', { class: 'google-btn', type: 'button', onclick: googleSignIn },
+    h('img', { src: 'google-g.svg', alt: '', width: 18, height: 18 }), h('span', {}, label));
+}
+
+/** The Google part of Email settings: the sign-in button, who is signed in, or why it is not offered. */
+function googleBox(s) {
+  const g = s.google;
+  if (!g.available) {
+    return h('div', { class: 'google-box' },
+      h('div', { class: 'field-label' }, 'Sign in with Google'),
+      h('div', { class: 'field-hint' }, 'Not available in this copy of the app. Use a Gmail App Password below instead.'));
+  }
+  if (ui.googleBusy === 'in') {
+    return h('div', { class: 'google-box' },
+      h('div', { class: 'field-label' }, 'Finish signing in in your web browser'),
+      h('div', { class: 'field-hint' }, 'A Google page has opened in your web browser. Pick the Gmail account to send from and click Allow. Then come back here.'),
+      h('div', {}, h('button', { class: 'btn small', onclick: () => api.cancelGoogleSignIn() }, 'Cancel')));
+  }
+  if (g.signedIn) {
+    return h('div', { class: 'google-box' },
+      h('div', { class: 'google-who' },
+        h('div', {}, h('span', { class: 'field-label' }, 'Signed in as '), h('b', {}, g.email)),
+        h('button', { class: 'btn small', disabled: !!ui.googleBusy, onclick: googleSignOut }, ui.googleBusy === 'out' ? 'Signing out…' : 'Sign out')),
+      g.expired
+        ? h('div', { class: 'google-expired' },
+          h('div', { class: 'field-hint' }, 'Google has ended this sign-in, so emails can\'t be sent until you sign in again.'),
+          h('div', {}, googleButton()))
+        : h('div', { class: 'field-hint' }, 'Route sheets are sent from this Gmail address. The app can only send email. It cannot read your mail.'));
+  }
+  return h('div', { class: 'google-box' },
+    h('div', { class: 'field-label' }, 'Send from your Gmail'),
+    h('div', {}, googleButton()),
+    h('div', { class: 'field-hint' }, 'Opens Google in your web browser. Pick the Gmail account to send from and click Allow. The app can only send email. It cannot read your mail.'),
+    !s.canStorePassword ? h('div', { class: 'field-hint' }, "This computer can't store a sign-in securely, so this may not work here.") : null,
+    g.privacyUrl ? h('div', { class: 'field-hint' }, h('a', { href: g.privacyUrl, target: '_blank' }, 'Privacy policy')) : null);
+}
+
 function viewEmail() {
   const s = ui.emailSettings;
   const d = ui.emailDraft;
@@ -935,45 +1007,75 @@ function viewEmail() {
     h('input', { class: 'input', value: d[key] ?? '', oninput: (e) => { d[key] = e.target.value; }, ...props }),
     hint ? h('span', { class: 'field-hint' }, hint) : null);
 
+  const g = s.google;
+  const viaGoogle = s.method === 'google';
   const status = s.problem
-    ? h('div', { class: 'callout warn' }, h('div', {}, h('b', {}, 'Not set up yet. '), s.problem))
-    : h('div', { class: 'callout ok' }, h('div', {}, h('b', {}, 'Email is set up. '), `Route sheets are sent from ${s.fromAddress}.`));
+    ? h('div', { class: 'callout warn' }, h('div', {}, h('b', {}, g.expired ? 'Sign in again. ' : 'Not set up yet. '), s.problem))
+    : h('div', { class: 'callout ok' }, h('div', {}, h('b', {}, 'Email is set up. '),
+      `Route sheets are sent from ${s.sender} ${viaGoogle ? 'using your Google sign-in' : 'using the App Password'}.`));
+
+  // The App Password way is tucked away unless it is the one in use.
+  const advanced = h('details', { open: !g.available || (!viaGoogle && (!!s.fromAddress || s.hasPassword)) },
+    h('summary', { class: 'faint', style: 'cursor:pointer' }, 'Advanced: use an App Password instead'),
+    h('div', { class: 'form', style: 'padding:12px 0 0' },
+      viaGoogle ? h('div', { class: 'field-hint' }, 'Not used while you are signed in with Google. If you sign out, the app goes back to these.') : null,
+      s.canStorePassword ? null : h('div', { class: 'callout warn' }, "This computer can't store passwords securely, so an App Password can't be saved here."),
+      field('fromAddress', 'Gmail address to send from', 'Drivers see this as the sender. It must be the Google account that made the App Password.', { type: 'email', placeholder: 'dispatch@gmail.com' }),
+      field('password', 'App Password', s.hasPassword
+        ? 'Saved and encrypted. Leave this blank to keep it, or type a new one to replace it.'
+        : 'The 16-letter App Password from Google (not your normal password).', { type: 'password', autocomplete: 'off', placeholder: s.hasPassword ? '•••• •••• •••• ••••' : 'abcd efgh ijkl mnop' }),
+      s.hasPassword ? h('div', {}, h('button', { class: 'link', onclick: () => saveEmail({ password: '', clearPassword: true }) }, 'Remove saved App Password')) : null,
+      field('smtpHost', 'Mail server (SMTP)', 'Gmail: smtp.gmail.com', { placeholder: 'smtp.gmail.com' }),
+      field('smtpPort', 'Port', 'Gmail: 587. Use 465 only if your provider says so.', { type: 'number', min: 1, max: 65535 }),
+      field('username', 'Login name (optional)', 'Leave blank to log in with the address above.', {})));
+  // Opening or closing it by hand survives the page being redrawn.
+  if (ui.emailAdvancedOpen != null) advanced.open = ui.emailAdvancedOpen;
+  advanced.addEventListener('toggle', () => { ui.emailAdvancedOpen = advanced.open; });
+
+  const appPasswordSteps = [
+    h('ol', { class: 'steps' },
+      h('li', {}, 'Sign in to the Gmail account you will send from.'),
+      h('li', {}, 'Turn on 2-Step Verification: Google Account → Security.'),
+      h('li', {}, 'Open ', h('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank' }, 'myaccount.google.com/apppasswords'), ', type a name like "Route Sheets" and click Create.'),
+      h('li', {}, 'Copy the 16-letter password Google shows. Open "Advanced" on this page, paste it in, and click Save.')),
+    h('div', { class: 'faint', style: 'font-size:12.5px' }, 'Already use the Weekly Performance App? You can use the same App Password, but you have to type it in here once.'),
+  ];
 
   return h('div', { class: 'email-view' },
     h('div', { class: 'section-head' }, h('div', {},
       h('h2', {}, 'Email settings'),
-      h('p', {}, 'Send each driver their route sheet straight from the app, using a Gmail account and a Gmail App Password.'))),
+      h('p', {}, g.available
+        ? 'Send each driver their route sheet straight from the app, from your own Gmail. Sign in with Google once and you are done.'
+        : 'Send each driver their route sheet straight from the app, using a Gmail account and a Gmail App Password.'))),
     status,
-    s.canStorePassword ? null : h('div', { class: 'callout warn', style: 'margin-top:12px' }, "This computer can't store passwords securely, so an App Password can't be saved here."),
     h('div', { class: 'email-grid section' },
       h('div', { class: 'panel form' },
-        field('fromAddress', 'Gmail address to send from', 'Drivers see this as the sender. It must be the Google account that made the App Password.', { type: 'email', placeholder: 'dispatch@gmail.com' }),
+        googleBox(s),
         field('fromName', 'Sender name (optional)', 'Shown next to the address, for example "Dispatch – XYZ1".', { placeholder: 'Dispatch' }),
-        field('password', 'App Password', s.hasPassword
-          ? 'Saved and encrypted. Leave this blank to keep it, or type a new one to replace it.'
-          : 'The 16-letter App Password from Google (not your normal password).', { type: 'password', autocomplete: 'off', placeholder: s.hasPassword ? '•••• •••• •••• ••••' : 'abcd efgh ijkl mnop' }),
-        s.hasPassword ? h('div', {}, h('button', { class: 'link', onclick: () => saveEmail({ password: '', clearPassword: true }) }, 'Remove saved App Password')) : null,
         field('bcc', 'Send me a copy (optional)', 'Every route sheet email is also BCC\'d to this address, so you have a record.', { type: 'email', placeholder: 'you@example.com' }),
-        h('details', {},
-          h('summary', { class: 'faint', style: 'cursor:pointer' }, 'Advanced: other email providers'),
-          h('div', { class: 'form', style: 'padding:12px 0 0' },
-            field('smtpHost', 'Mail server (SMTP)', 'Gmail: smtp.gmail.com', { placeholder: 'smtp.gmail.com' }),
-            field('smtpPort', 'Port', 'Gmail: 587. Use 465 only if your provider says so.', { type: 'number', min: 1, max: 65535 }),
-            field('username', 'Login name (optional)', 'Leave blank to log in with the address above.', {}))),
+        advanced,
         h('div', { class: 'toolbar', style: 'margin-top:4px' },
           h('button', { class: 'btn primary', onclick: () => saveEmail() }, 'Save'),
           h('span', { style: 'flex:1' }),
-          h('input', { class: 'input', style: 'width:220px', type: 'email', placeholder: s.fromAddress || 'Send test to…', value: d.testTo || '', oninput: (e) => { d.testTo = e.target.value; } }),
+          h('input', { class: 'input', style: 'width:220px', type: 'email', placeholder: s.sender || 'Send test to…', value: d.testTo || '', oninput: (e) => { d.testTo = e.target.value; } }),
           h('button', { class: 'btn', disabled: ui.testing, onclick: sendTest }, ui.testing ? 'Sending test…' : 'Send test email'))),
-      h('div', { class: 'panel facts' },
-        h('div', { class: 'question' }, 'Getting a Gmail App Password'),
-        h('ol', { class: 'steps' },
-          h('li', {}, 'Sign in to the Gmail account you will send from.'),
-          h('li', {}, 'Turn on 2-Step Verification: Google Account → Security.'),
-          h('li', {}, 'Open ', h('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank' }, 'myaccount.google.com/apppasswords'), ', type a name like "Route Sheets" and click Create.'),
-          h('li', {}, 'Copy the 16-letter password Google shows, paste it here, and click Save.')),
-        h('div', { class: 'faint', style: 'font-size:12.5px' }, 'Already use the Weekly Performance App? You can use the same App Password, but you have to type it in here once.'),
-        h('div', { class: 'faint', style: 'font-size:12.5px' }, 'The password is encrypted and only works for your Windows account on this computer. Gmail allows about 500 emails a day.'))));
+      g.available
+        ? h('div', { class: 'panel facts' },
+          h('div', { class: 'question' }, 'Signing in with Google'),
+          h('ol', { class: 'steps' },
+            h('li', {}, 'Click "Sign in with Google". Google opens in your web browser.'),
+            h('li', {}, 'Pick the Gmail account the route sheets should come from.'),
+            h('li', {}, 'Google asks if the app may send email for you. Make sure that box is ticked and click Allow or Continue.'),
+            h('li', {}, 'Come back here and click "Send test email".')),
+          h('div', { class: 'faint', style: 'font-size:12.5px' }, 'The app never sees your Google password and cannot read your mail. The sign-in is encrypted and only works for your Windows account on this computer. Click Sign out to remove it. Gmail allows about 500 emails a day.'),
+          h('div', { class: 'faint', style: 'font-size:12.5px' }, 'If you have both, the app sends with your Google sign-in. The App Password is only used when you are signed out.'),
+          h('details', {},
+            h('summary', { class: 'faint', style: 'cursor:pointer' }, 'The other way: a Gmail App Password'),
+            h('div', { style: 'padding-top:10px; display:flex; flex-direction:column; gap:10px' }, appPasswordSteps)))
+        : h('div', { class: 'panel facts' },
+          h('div', { class: 'question' }, 'Getting a Gmail App Password'),
+          appPasswordSteps,
+          h('div', { class: 'faint', style: 'font-size:12.5px' }, 'The password is encrypted and only works for your Windows account on this computer. Gmail allows about 500 emails a day.'))));
 }
 
 // ---------- display (theme, text size, contrast), drag & drop, boot ----------
