@@ -101,9 +101,43 @@ class Service {
     this.store.setSettings({ lastRunId: this.run.id });
   }
 
+  /** The imported associates, with any email address changed in the app put in place of the imported one. */
   associates() {
     const a = this.store.getAssociates();
-    return a ? a.associates : [];
+    if (!a) return [];
+    const edits = this.store.getEmailEdits();
+    return a.associates.map((x) => (edits[x.transporterId]
+      ? { ...x, email: edits[x.transporterId].email, importedEmail: x.email, emailEdited: true }
+      : x));
+  }
+
+  /**
+   * Changes the email address of one associate. The change is kept when a new Associate Data
+   * file is imported, until that file has the same address (then it is no longer needed).
+   * Typing the imported address again removes the change.
+   */
+  setAssociateEmail(transporterId, email) {
+    const a = this.store.getAssociates();
+    const person = a && a.associates.find((x) => x.transporterId === transporterId);
+    if (!person) throw new Error(`Transporter ID ${transporterId} is not in the Associate Data.`);
+    const address = String(email || '').trim();
+    if (!address) throw new Error('Type an email address.');
+    if (!mailer.isEmail(address)) throw new Error(`"${address}" is not a valid email address. It should look like name@example.com.`);
+    const edits = { ...this.store.getEmailEdits() };
+    if (person.email && person.email.toLowerCase() === address.toLowerCase()) delete edits[transporterId];
+    else edits[transporterId] = { email: address, editedAt: new Date().toISOString() };
+    this.store.saveEmailEdits(edits);
+    return address;
+  }
+
+  /** Goes back to the email address from the imported Associate Data file. */
+  resetAssociateEmail(transporterId) {
+    const edits = { ...this.store.getEmailEdits() };
+    delete edits[transporterId];
+    this.store.saveEmailEdits(edits);
+    const a = this.store.getAssociates();
+    const person = a && a.associates.find((x) => x.transporterId === transporterId);
+    return person ? person.email : '';
   }
 
   distribution() {
@@ -134,7 +168,7 @@ class Service {
 
   state() {
     const a = this.store.getAssociates();
-    const list = a ? a.associates : [];
+    const list = this.associates();
     return {
       associates: list,
       associatesMeta: a
@@ -145,6 +179,7 @@ class Service {
             active: list.filter((x) => x.status === 'ACTIVE').length,
             inactive: list.filter((x) => x.status !== 'ACTIVE').length,
             missingEmail: list.filter((x) => !x.email).length,
+            editedEmail: list.filter((x) => x.emailEdited).length,
             warnings: a.warnings || [],
             // When this import is a month old and a newer Associate Data file should be imported.
             refreshDueAt: addMonth(a.importedAt),
@@ -181,7 +216,16 @@ class Service {
       const { associates, warnings } = parseAssociates(await readTable(filePath, buffer));
       if (!associates.length) throw new Error(`No associates were found in ${fileName}.`);
       this.store.saveAssociates({ fileName, importedAt, associates, warnings });
-      return { kind, message: `Imported ${associates.length} associates from ${fileName}.`, warnings };
+      // Email changes made in the app stay, unless the new file already has that address.
+      const edits = { ...this.store.getEmailEdits() };
+      for (const [id, e] of Object.entries(edits)) {
+        const x = associates.find((p) => p.transporterId === id);
+        if (x && x.email && x.email.toLowerCase() === String(e.email).toLowerCase()) delete edits[id];
+      }
+      this.store.saveEmailEdits(edits);
+      const kept = associates.filter((x) => edits[x.transporterId]).length;
+      const keptNote = kept ? ` Kept ${kept === 1 ? '1 email address' : `${kept} email addresses`} you changed in the app.` : '';
+      return { kind, message: `Imported ${associates.length} associates from ${fileName}.${keptNote}`, warnings };
     }
 
     if (kind === 'routes') {

@@ -6,6 +6,15 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.5',
+    items: [
+      'You can now change a driver\'s email address in the app. On the Associates page, click "Change" (or "Add") next to their email.',
+      'If a route says no email is on file, click "Add email" right on that route.',
+      'The app checks that the address looks right before saving it.',
+      'Your change is kept when you import new Associate Data. A blue "Changed" tag shows which emails you changed. To keep it everywhere, also update the email in Cortex.',
+    ],
+  },
+  {
     version: '1.5.4',
     items: [
       'Each saved run on the History page now has a "Summary" button. It shows what happened that day without opening the run.',

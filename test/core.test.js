@@ -744,3 +744,47 @@ test('Service: pads are saved with the run, trimmed, cleared with a blank, and p
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Associates: an email changed in the app is used, checked, and kept across imports', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const file = path.join(dir, 'AssociateData.csv');
+    fs.writeFileSync(file, ASSOCIATES_CSV);
+    const store = new Store(path.join(dir, 'data'));
+    const sv = new Service(store);
+    await sv.importFile(file);
+
+    assert.throws(() => sv.setAssociateEmail('CCCC3333', 'carol at example'), /not a valid email/);
+    assert.throws(() => sv.setAssociateEmail('CCCC3333', '  '), /Type an email/);
+    assert.throws(() => sv.setAssociateEmail('ZZZZ9999', 'z@example.com'), /not in the Associate Data/);
+
+    sv.setAssociateEmail('CCCC3333', ' carol@example.com ');
+    sv.setAssociateEmail('BBBB2222', 'bob.new@example.com');
+    const carol = sv.state().associates.find((x) => x.transporterId === 'CCCC3333');
+    assert.equal(carol.email, 'carol@example.com');
+    assert.equal(carol.emailEdited, true);
+    assert.equal(carol.importedEmail, '');
+    assert.equal(sv.state().associatesMeta.missingEmail, 0);
+    assert.equal(sv.state().associatesMeta.editedEmail, 2);
+
+    // Typing the imported address again removes the change.
+    sv.setAssociateEmail('BBBB2222', 'BOB@example.com');
+    assert.equal(sv.state().associates.find((x) => x.transporterId === 'BBBB2222').emailEdited, undefined);
+    sv.setAssociateEmail('BBBB2222', 'bob.new@example.com');
+
+    // A new import keeps both changes; once the file has Carol's address, her change is dropped.
+    const r1 = await new Service(store).importFile(file);
+    assert.match(r1.message, /Kept 2 email addresses/);
+    fs.writeFileSync(file, ASSOCIATES_CSV.replace('1/30/2032,,,,ACTIVE', '1/30/2032,,,carol@example.com,ACTIVE'));
+    const sv2 = new Service(store);
+    const r2 = await sv2.importFile(file);
+    assert.match(r2.message, /Kept 1 email address you/);
+    assert.deepEqual(Object.keys(store.getEmailEdits()), ['BBBB2222']);
+    assert.equal(sv2.associates().find((x) => x.transporterId === 'BBBB2222').email, 'bob.new@example.com');
+
+    assert.equal(sv2.resetAssociateEmail('BBBB2222'), 'bob@example.com');
+    assert.equal(sv2.associates().find((x) => x.transporterId === 'BBBB2222').email, 'bob@example.com');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

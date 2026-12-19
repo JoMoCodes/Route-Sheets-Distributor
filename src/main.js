@@ -126,6 +126,8 @@ function registerIpc() {
   handle('setDecision', (routeCode, decision) => service.setDecision(routeCode, decision));
   handle('acceptSuggestions', () => service.acceptSuggestions());
   handle('setWavePad', (waveTime, pad) => service.setWavePad(waveTime, pad));
+  handle('setAssociateEmail', (transporterId, email) => service.setAssociateEmail(transporterId, email));
+  handle('resetAssociateEmail', (transporterId) => service.resetAssociateEmail(transporterId));
   handle('markSent', (routeCode, how) => service.markSent(routeCode, how));
   handle('loadRun', (id) => service.loadRun(id));
   handle('runSummary', (id) => service.runSummary(id));
