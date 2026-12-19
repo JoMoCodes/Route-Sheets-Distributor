@@ -21,12 +21,12 @@ Google won't accept a free `something.vercel.app` address. You need a real domai
 The pages are in the `website` folder: a home page, a privacy policy and terms of use.
 
 - [x] Fill in the support email and today's date in the pages.
-- [ ] Create a Vercel project that serves the `website` folder.
-- [ ] Connect your domain to it.
-- [ ] Check these three pages open for anyone, without signing in:
-  - `https://YOUR-DOMAIN/`
-  - `https://YOUR-DOMAIN/privacy`
-  - `https://YOUR-DOMAIN/terms`
+- [x] Create a Vercel project that serves the `website` folder (project "route-sheets-site" on the delivery-trainer team).
+- [x] Connect it to routesheets.deliverytrainer.com.
+- [x] Check these three pages open for anyone, without signing in:
+  - `https://routesheets.deliverytrainer.com/`
+  - `https://routesheets.deliverytrainer.com/privacy`
+  - `https://routesheets.deliverytrainer.com/terms`
 
 ## 3. Prove to Google that you own the domain
 
@@ -48,9 +48,9 @@ Use the same Google account as in step 3.
   | App name | Route Sheet Distributor |
   | User support email | your Gmail, or a Google Group you manage |
   | App logo | `website/icon.png`. Optional, but adding a logo means Google checks the brand too, which can add a few days. |
-  | App home page | `https://YOUR-DOMAIN/` |
-  | Privacy policy link | `https://YOUR-DOMAIN/privacy` |
-  | Terms of service link | `https://YOUR-DOMAIN/terms` |
+  | App home page | `https://routesheets.deliverytrainer.com/` |
+  | Privacy policy link | `https://routesheets.deliverytrainer.com/privacy` |
+  | Terms of service link | `https://routesheets.deliverytrainer.com/terms` |
   | Authorized domains | `YOUR-DOMAIN` |
   | Developer contact email | your email |
 
