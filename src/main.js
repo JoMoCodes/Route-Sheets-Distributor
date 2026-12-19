@@ -127,6 +127,7 @@ function registerIpc() {
   handle('setWavePad', (waveTime, pad) => service.setWavePad(waveTime, pad));
   handle('markSent', (routeCode, how) => service.markSent(routeCode, how));
   handle('loadRun', (id) => service.loadRun(id));
+  handle('runSummary', (id) => service.runSummary(id));
   handle('newRun', () => service.newRun());
   handle('deleteRun', async (id) => {
     const r = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1, message: 'Delete this saved run?', detail: 'Its route sheets, decisions and sent marks will be removed from this computer.' });

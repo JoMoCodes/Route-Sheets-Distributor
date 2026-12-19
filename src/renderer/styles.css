@@ -307,3 +307,29 @@ a.btn { text-decoration: none; display: inline-block; }
 .display-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .display-row .field-label { width: 90px; }
 .segmented { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* History: summary of a saved run */
+tr.summary-row > td { background: var(--panel-2); padding: 16px; }
+.run-summary { display: flex; flex-direction: column; gap: 14px; }
+.sum-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.sum-stat { padding: 10px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--border); }
+.sum-stat .n { font-size: 22px; font-weight: 700; line-height: 1.1; }
+.sum-stat .l { color: var(--muted); font-size: 12.5px; }
+.sum-stat.green { border-left-color: var(--green); } .sum-stat.green .n { color: var(--green); }
+.sum-stat.blue { border-left-color: var(--accent); } .sum-stat.blue .n { color: var(--accent); }
+.sum-stat.red { border-left-color: var(--red); } .sum-stat.red .n { color: var(--red); }
+.sum-stat.gray .n { color: var(--muted); }
+.sum-files { margin: 0; padding-left: 18px; font-size: 12.5px; }
+.sum-problems { display: flex; flex-direction: column; gap: 6px; }
+.sum-wave { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.sum-wave-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.sum-wave-head .pad-badge { margin-left: 0; }
+.sum-table td { font-size: 13px; padding: 8px 12px; }
+.sum-table th { position: static; }
+.sum-sub { font-size: 12px; margin-top: 3px; }
+.pad-sent { font-weight: 700; }
+.pad-sent.wrong { color: var(--red); }
+.pad-sent.wrong::after { content: " (not the wave's pad)"; font-weight: 500; font-size: 12px; }
+.sum-table { table-layout: fixed; }
+.sum-table th:nth-child(1) { width: 12%; } .sum-table th:nth-child(2) { width: 12%; } .sum-table th:nth-child(3) { width: 20%; } .sum-table th:nth-child(4) { width: 20%; }
+.sum-table td { overflow-wrap: anywhere; }
