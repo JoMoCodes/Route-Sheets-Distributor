@@ -1,6 +1,7 @@
 'use strict';
 // Local JSON storage under the app's user-data folder:
 //   associates.json              latest Associate Data import
+//   email-edits.json             email addresses changed in the app, by Transporter ID (kept across imports)
 //   settings.json                last opened run, theme, output folder
 //   runs/<runId>/run.json        one route sheet run (sheets, routes, decisions, sent marks)
 //   runs/<runId>/route-sheets.pdf original PDF, kept so single pages can be re-exported later
@@ -54,6 +55,10 @@ class Store {
 
   getAssociates() { return this.readJson(path.join(this.dir, 'associates.json'), null); }
   saveAssociates(data) { this.writeJson(path.join(this.dir, 'associates.json'), data); }
+
+  /** { [transporterId]: { email, editedAt } } */
+  getEmailEdits() { return this.readJson(path.join(this.dir, 'email-edits.json'), {}) || {}; }
+  saveEmailEdits(edits) { this.writeJson(path.join(this.dir, 'email-edits.json'), edits); }
 
   runDir(id) {
     if (!/^[A-Za-z0-9_.-]+$/.test(id)) throw new Error(`Invalid run id: ${id}`);

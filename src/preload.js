@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('api', {
   setDecision: call('setDecision'),
   acceptSuggestions: call('acceptSuggestions'),
   setWavePad: call('setWavePad'),
+  setAssociateEmail: call('setAssociateEmail'),
+  resetAssociateEmail: call('resetAssociateEmail'),
   markSent: call('markSent'),
   loadRun: call('loadRun'),
   newRun: call('newRun'),

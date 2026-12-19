@@ -6,6 +6,15 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.5',
+    items: [
+      'You can now change a driver\'s email address in the app. On the Associates page, click "Change" (or "Add") next to their email.',
+      'If a route says no email is on file, click "Add email" right on that route.',
+      'The app checks that the address looks right before saving it.',
+      'Your change is kept when you import new Associate Data. A blue "Changed" tag shows which emails you changed. To keep it everywhere, also update the email in Cortex.',
+    ],
+  },
+  {
     version: '1.5.2',
     items: [
       "When the app finds a route's page but can't read the tables on it, the message on the Distribute page now says exactly that, and tells you to check the original page and send it so the driver uses the attached PDF. It used to say \"numbers did not add up\".",

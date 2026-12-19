@@ -542,7 +542,8 @@ function sheetDetail(r) {
       ready ? (sent
         ? h('span', { class: 'toolbar' }, badge(`✓ ${SENT_LABEL[sent.how] || 'Sent'} ${fmtDateTime(sent.at)}`, 'blue'), h('button', { class: 'link', onclick: () => call('markSent', r.routeCode, null) }, 'Undo'))
         : act('Mark as sent', () => call('markSent', r.routeCode, 'manual'))) : null),
-    noEmail ? h('div', { class: 'callout warn' }, 'No email address is on file for this driver. Use "Copy for email" and send it another way, or add their email to the Associate Data and import it again.') : null,
+    noEmail ? h('div', { class: 'callout warn' }, h('div', {}, 'No email address is on file for this driver. Add it here, or use "Copy for email" and send it another way.'),
+      r.recipients.filter((p) => !p.email).map((p) => h('button', { class: 'btn small', onclick: () => openEditEmail(p.transporterId) }, r.recipients.length > 1 ? `Add email for ${firstName(p.name)}` : 'Add email'))) : null,
     ready && !noEmail && S.email.problem ? h('div', { class: 'callout' }, h('div', {}, 'To send route sheets straight from the app, set up email once.'), h('button', { class: 'btn small', onclick: openEmailSettings }, 'Set up email')) : null);
 
   const check = s.checkOk
@@ -583,7 +584,7 @@ function viewAssociates() {
   const search = h('input', { class: 'search', placeholder: 'Search name, Transporter ID, email', value: ui.assocFilter, oninput: (e) => { ui.assocFilter = e.target.value; const pos = e.target.selectionStart; render(); const s = document.querySelector('#view .search'); s.focus(); s.setSelectionRange(pos, pos); } });
   return h('div', {},
     h('div', { class: 'section-head' },
-      h('div', {}, h('h2', {}, 'Associate Data'), h('p', {}, a ? `${a.fileName} · imported ${fmtDateTime(a.importedAt)} · ${a.count} associates (${a.active} active, ${a.inactive} inactive)${a.missingEmail ? ` · ${a.missingEmail} without email` : ''}` : 'Not imported yet. Route sheets are matched to associates by exact Transporter ID.')),
+      h('div', {}, h('h2', {}, 'Associate Data'), h('p', {}, a ? `${a.fileName} · imported ${fmtDateTime(a.importedAt)} · ${a.count} associates (${a.active} active, ${a.inactive} inactive)${a.missingEmail ? ` · ${a.missingEmail} without email` : ''}${a.editedEmail ? ` · ${a.editedEmail} email${a.editedEmail === 1 ? '' : 's'} changed in the app` : ''}` : 'Not imported yet. Route sheets are matched to associates by exact Transporter ID.')),
       h('div', { class: 'toolbar' }, search, h('button', { class: 'btn primary', onclick: () => doImport('associates') }, a ? 'Import new Associate Data' : 'Import Associate Data'))),
     a && a.warnings.length ? h('ul', { class: 'issues', style: 'margin-bottom:12px' }, a.warnings.map((w) => h('li', { class: 'warn' }, w))) : null,
     h('div', { class: 'panel table-wrap' }, rows.length ? h('table', { class: 'data' },
@@ -592,11 +593,48 @@ function viewAssociates() {
         h('td', {}, h('b', {}, x.name), x.position ? h('div', { class: 'faint', style: 'font-size:12px' }, x.position) : null),
         h('td', { class: 'mono' }, x.transporterId),
         h('td', {}, statusBadge(x.status)),
-        h('td', {}, x.email || h('span', { style: 'color:var(--amber)' }, 'none')),
+        h('td', {}, h('div', { class: 'email-cell' },
+          x.email || h('span', { style: 'color:var(--amber)' }, 'none'),
+          x.emailEdited ? h('span', { class: 'badge blue', title: `Changed in this app. The imported file says: ${x.importedEmail || 'no email'}` }, 'Changed') : null,
+          h('button', { class: 'link', onclick: () => openEditEmail(x.transporterId) }, x.email ? 'Change' : 'Add'))),
         h('td', {}, x.workPhone || x.personalPhone || h('span', { class: 'faint' }, '—')),
         h('td', { style: expired(x.idExpiration) ? 'color:var(--red)' : '' }, x.idExpiration || '—', expired(x.idExpiration) ? ' (expired)' : ''),
         h('td', { class: 'muted', style: 'font-size:12.5px;max-width:260px' }, x.qualifications),
         h('td', {}, (routesById.get(x.transporterId) || []).map((code) => h('button', { class: 'link', style: 'margin-right:6px', onclick: () => jumpTo(code) }, code))))))) : h('div', { class: 'empty' }, a ? 'No associates match your search.' : 'Import the Associate Data CSV to get started.')));
+}
+
+/** Opens the "Change email" window for one associate. */
+function openEditEmail(transporterId) {
+  const x = S.associates.find((p) => p.transporterId === transporterId);
+  if (!x) return toast(`Transporter ID ${transporterId} is not in the Associate Data.`, 'error');
+  const error = h('div', { class: 'field-error', role: 'alert' });
+  const input = h('input', { class: 'input', type: 'email', value: x.email || '', placeholder: 'name@example.com', spellcheck: false,
+    onkeydown: (e) => { if (e.key === 'Enter') save(); }, oninput: () => { error.textContent = ''; } });
+  const done = (r, message) => {
+    if (!r.ok) { error.textContent = r.error; input.focus(); return; }
+    S = r.state;
+    closeModal();
+    render();
+    toast(message, 'ok');
+  };
+  async function save() {
+    done(await api.setAssociateEmail(transporterId, input.value), `Saved. Route sheets for ${firstName(x.name)} now go to ${input.value.trim()}.`);
+  }
+  async function useImported() {
+    done(await api.resetAssociateEmail(transporterId), `${firstName(x.name)} is back to the email from the Associate Data file.`);
+  }
+  showModal(h('div', { class: 'modal panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'editEmailTitle' },
+    h('h2', { id: 'editEmailTitle' }, `${x.email ? 'Change' : 'Add'} email for ${x.name}`),
+    h('div', { class: 'modal-body' },
+      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Email address'), input, error),
+      h('div', { class: 'field-hint' }, 'This address is kept when you import new Associate Data. To change it for good, also update it in Cortex.'),
+      x.emailEdited ? h('div', { class: 'field-hint' }, `The Associate Data file says: ${x.importedEmail || 'no email'}. `,
+        h('button', { class: 'link', onclick: useImported }, 'Use that one instead')) : null),
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn', onclick: closeModal }, 'Cancel'),
+      h('button', { class: 'btn primary', onclick: save }, 'Save'))));
+  input.focus();
+  input.select();
 }
 
 // ---------- History ----------
@@ -709,7 +747,8 @@ const HELP = {
     {
       q: 'A driver has "No email on file"',
       a: [
-        ['Add their email in Cortex. Then download and import the Associate Data again.'],
+        ['Click ', { b: 'Add email' }, ' on the route, or ', { b: 'Add' }, ' next to their name on the ', { b: 'Associates' }, ' page, and type it in.'],
+        ['Also add it in Cortex, so the next Associate Data you download has it too.'],
         ['For today, use ', { b: 'Copy for email' }, ' and send it yourself, then click ', { b: 'Mark as sent' }, '.'],
       ],
     },
