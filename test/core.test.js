@@ -717,6 +717,21 @@ test('Service: pads are saved with the run, trimmed, cleared with a blank, and p
     assert.deepEqual(reopened.wavePads(), {});
     assert.equal(reopened.sheet('CX101').pad, null);
 
+    // "Email all" first shows each wave, earliest first, with the pad its emails will carry.
+    const plan = sv.sendPlan(['CX103', 'CX101', 'CX102']);
+    assert.equal(plan.total, 3);
+    assert.deepEqual(plan.waves.map((w) => [w.waveTime, w.pad, w.routes, w.sharedPad]),
+      [['09:50 AM', '4', ['CX101'], false], ['09:55 AM', 'B12', ['CX103', 'CX102'], false]]);
+    assert.equal(plan.missingPads, 0);
+    // The same pad on two waves is flagged; a wave with no pad is counted.
+    sv.setWavePad('09:55 AM', '4');
+    assert.deepEqual(sv.sendPlan(['CX101', 'CX102']).waves.map((w) => w.sharedPad), [true, true]);
+    sv.setWavePad('09:55 AM', '');
+    const gap = sv.sendPlan(['CX101', 'CX102', 'CX103']);
+    assert.equal(gap.missingPads, 2);
+    assert.deepEqual(gap.waves.map((w) => w.sharedPad), [false, false]);
+    sv.setWavePad('09:55 AM', 'B12');
+
     assert.equal(sv.setWavePad('09:50 AM', '   '), null);
     assert.deepEqual(sv.wavePads(), { '09:55 AM': 'B12' });
     const out = await sv.exportAll(path.join(dir, 'out'));

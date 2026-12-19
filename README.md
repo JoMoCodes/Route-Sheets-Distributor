@@ -29,13 +29,25 @@ The app remembers it. You only do this again when your list changes, like when s
 
 ### Set up email (only once, optional)
 
-To send route sheets straight from the app, open **Email settings** (left menu) and enter:
+To send route sheets straight from the app, open **Email settings** (left menu) and click **Sign in with Google**.
+
+1. Google opens in your web browser. Pick the Gmail account the emails should come from.
+2. Google asks if the app may send email for you. Make sure that box is ticked, then click **Allow** (or **Continue**).
+3. Come back to the app. It now says **Signed in as** your address.
+4. Click **Send test email** to check it works.
+
+The app can only **send** email. It cannot read your mail, and it never sees your Google password. The sign-in is encrypted and only works for your Windows account on this computer. Click **Sign out** to remove it. Gmail allows about 500 emails a day.
+
+Two optional boxes on the same page: **Sender name** (shown next to your address) and **Send me a copy** (every route sheet email is also BCC'd there).
+
+If the app ever says to sign in again, just click **Sign in with Google** once more. Google sometimes ends a sign-in by itself.
+
+**The other way: an App Password.** If your copy of the app says **Sign in with Google** is not available, or you'd rather not use it, open **Advanced: use an App Password instead** on the same page and enter:
 
 - **Gmail address to send from:** the Gmail account the emails come from.
 - **App Password:** a special 16-letter password from Google, not your normal one. To get it: sign in to that Gmail account, turn on **2-Step Verification** (Google Account → Security), then open [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), type a name like "Route Sheets", and click **Create**. If you already made one for the Weekly Performance App, you can use that same one.
-- **Send me a copy (optional):** every route sheet email is also BCC'd here.
 
-Click **Save**, then **Send test email** to check it works. The password is encrypted and only works for your Windows account on this computer. Gmail allows about 500 emails a day.
+Click **Save**, then **Send test email**. If you already set up an App Password before, it keeps working and you don't need to do anything. If you have both, the app sends with your Google sign-in, and only uses the App Password when you are signed out.
 
 You can skip this: the copy and draft buttons below work without it.
 
@@ -139,6 +151,25 @@ Good to know:
 - Pushing to `main` **without** changing the version builds and tests the app but doesn't release anything.
 - Updates only work while this repository is **public**, because the app downloads updates without logging in.
 
+### Sign in with Google
+
+The **Sign in with Google** button only appears when the app is built with a Google "client ID". It is not in the code. Without it the app still works, with the App Password way only.
+
+One-time setup in the [Google Cloud console](https://console.cloud.google.com/):
+
+1. Make a project and turn on the **Gmail API**.
+2. Set up the consent screen (Google Auth Platform). Add these scopes: `https://www.googleapis.com/auth/gmail.send`, `openid` and `https://www.googleapis.com/auth/userinfo.email`. `gmail.send` is a "sensitive" scope, so Google must verify the app before everyone can use it. Until then only the test users you list can sign in, and their sign-in ends every 7 days.
+3. Create an OAuth client of type **Desktop app**. Google shows a client ID and a client secret.
+
+Where the two values go:
+
+- **Released builds:** add them as repository secrets named `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (GitHub → Settings → Secrets and variables → Actions). The build writes them into `google-oauth.config.json`, which is packed inside the app.
+- **On your own computer:** copy `google-oauth.config.example.json` to `google-oauth.config.json` and fill it in, or set environment variables with the same two names. The real file is git-ignored. Never commit it.
+
+About the client secret: Google's sign-in for desktop apps asks for it, but Google does not treat it as a real secret for installed apps, because anyone can dig it out of an installed program. The sign-in is protected by PKCE instead. It is still kept out of this public repository.
+
+The privacy policy link on the Email settings page is a placeholder (`PRIVACY_POLICY_URL` in `src/core/googleConfig.js`) and stays hidden until a real address is put there.
+
 ### Working on the code
 
 ```bash
@@ -154,7 +185,8 @@ npm run dist       # build the Windows installer (run this on Windows)
 | `src/core/tableParsers.js` | Reads the Associate Data and Routes files |
 | `src/core/matcher.js` | Decides who gets each sheet, and explains why not |
 | `src/core/emailRender.js`, `src/core/exporter.js` | Builds the email, Outlook drafts and single-page PDFs |
-| `src/core/mailer.js` | Sends emails through Gmail (or any SMTP server) |
+| `src/core/mailer.js` | Sends emails with an App Password (Gmail or any SMTP server) |
+| `src/core/googleAuth.js`, `src/core/gmailApi.js`, `src/core/googleConfig.js` | Sign in with Google, and sending through Gmail once signed in |
 | `src/core/service.js`, `src/core/store.js` | Saves each day's work and your choices |
 | `src/core/display.js` | Text size and contrast choices |
 | `src/renderer/` | The screens you click on (the **How to use** page text is in `app.js`) |
