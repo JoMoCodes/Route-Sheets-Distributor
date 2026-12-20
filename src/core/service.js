@@ -364,7 +364,17 @@ class Service {
         files.push({ full, name, ext, time: Math.max(st.mtimeMs, st.birthtimeMs || 0) });
       } catch { /* vanished or unreadable: skip it */ }
     }
-    files.sort((a, b) => b.time - a.time);
+    // Downloading the same file again adds " (1)", " (2)"… to its name. Among such copies the highest
+    // number is the latest, so it goes first; everything else is ordered by when it was downloaded.
+    const groupTime = new Map();
+    for (const f of files) {
+      const m = /^(.*?)(?: \((\d+)\))?(\.[^.]+)$/.exec(f.name);
+      f.copy = m[2] ? Number(m[2]) : 0;
+      f.group = `${m[1]}${m[3]}`.toLowerCase();
+      groupTime.set(f.group, Math.max(groupTime.get(f.group) || 0, f.time));
+    }
+    const newestFirst = (a, b) => groupTime.get(b.group) - groupTime.get(a.group) || a.group.localeCompare(b.group) || b.copy - a.copy || b.time - a.time;
+    files.sort(newestFirst);
 
     const associates = this.store.getAssociates();
     const loadedAt = {
@@ -402,7 +412,7 @@ class Service {
     const otherDay = ranked.find((x) => x.rank === 2 && x.f.time >= dayStart);
     const pdfs = ranked
       .filter((x) => x.rank < 2 && (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
-      .sort((a, b) => a.rank - b.rank || b.f.time - a.f.time)
+      .sort((a, b) => a.rank - b.rank || newestFirst(a.f, b.f))
       .map((x) => x.f);
 
     // The Routes file works the same way: Cortex names it like "Routes_DHO8_2026-12-20_12_55 (CST).xlsx".
@@ -419,14 +429,14 @@ class Service {
       otherDayRoutes = list.find((x) => x.rank === 2 && x.f.time >= dayStart) || null;
       return list
         .filter((x) => x.rank < 2 && (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
-        .sort((a, b) => a.rank - b.rank || b.sameStation - a.sameStation || b.f.time - a.f.time)
+        .sort((a, b) => a.rank - b.rank || b.sameStation - a.sameStation || newestFirst(a.f, b.f))
         .map((x) => x.f);
     };
 
     for (const kind of kinds) {
       for (const f of kind === 'pdf' ? pdfs : kind === 'routes' ? routesFiles() : files) {
         if (found[kind]) break;
-        if (kind === 'associates' && f.time < since[kind]) break;
+        if (kind === 'associates' && f.time < since[kind]) continue;
         if (kind === 'pdf' ? f.ext !== '.pdf' : f.ext === '.pdf') continue;
         if (kind === 'associates' && f.ext !== '.csv') continue;
         if (f.used || tried[f.ext] >= AUTO_FIND_MAX_TRIES) continue;

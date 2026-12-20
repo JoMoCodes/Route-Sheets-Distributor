@@ -976,3 +976,38 @@ test('Service: Auto find uses the day and station in the Routes file\'s name', a
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Service: Auto find uses the copy with the highest number in brackets', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const dl = path.join(dir, 'Downloads');
+    fs.mkdirSync(dl);
+    const put = (name, data, minsAgo = 0) => {
+      const f = path.join(dl, name);
+      fs.writeFileSync(f, data);
+      return f;
+    };
+    const wait = () => new Promise((r) => setTimeout(r, 15));
+    // The numbered copies are written first, so going by time alone would pick the plain names.
+    put('Routes_XYZ1 (CST) (10).csv', ROUTES_CSV);
+    put('Routes_XYZ1 (CST) (2).csv', ROUTES_CSV);
+    put('sheets (2).pdf', pdfBuffer);
+    put('sheets (1).pdf', pdfBuffer);
+    put('AssociateData (1).csv', ASSOCIATES_CSV);
+    await wait();
+    put('Routes_XYZ1 (CST).csv', ROUTES_CSV);
+    put('sheets.pdf', pdfBuffer);
+    put('AssociateData.csv', ASSOCIATES_CSV);
+    const sv = new Service(new Store(path.join(dir, 'data')));
+    const r = await sv.importFromFolder(dl, { now: new Date(Date.now() + 1000) });
+    assert.deepEqual(r.imported.map((x) => x.fileName), ['sheets (2).pdf', 'Routes_XYZ1 (CST) (10).csv', 'AssociateData (1).csv']);
+
+    // A different file downloaded later still wins over older numbered copies.
+    await wait();
+    put('new sheets.pdf', pdfBuffer);
+    const next = await sv.importFromFolder(dl, { kinds: ['pdf'], now: new Date(Date.now() + 1000) });
+    assert.deepEqual(next.imported.map((x) => x.fileName), ['new sheets.pdf']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
