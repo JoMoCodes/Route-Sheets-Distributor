@@ -178,6 +178,7 @@ function showPadCheck(plan, send) {
   ].filter(Boolean);
   const shared = plan.waves.filter((w) => w.sharedPad);
   const warnings = [
+    plan.routesMismatch ? h('span', {}, h('b', {}, `${plan.routesMismatch.message} `), plan.routesMismatch.detail) : null,
     plan.missingPads ? `${plural(plan.missingPads, 'route sheet')} will go out with no pad.` : null,
     shared.length ? `Pad ${[...new Set(shared.map((w) => w.pad))].join(', ')} is typed for more than one wave. Check that's right.` : null,
   ].filter(Boolean);
@@ -228,6 +229,12 @@ function viewDistribute() {
       h('p', { class: 'faint' }, 'Already downloaded them today? Click "Auto find all" above. You can also drag all the files onto this window at once.'),
       h('p', {}, 'New here? ', h('button', { class: 'link', onclick: () => go('help') }, 'Read How to use'), ' for step-by-step help.')));
     return root;
+  }
+
+  const mm = S.run.routesMismatch;
+  if (mm) {
+    root.append(h('div', { class: 'callout bad section', role: 'alert' }, h('div', {}, h('b', {}, `${mm.message} `), mm.detail),
+      h('div', { class: 'toolbar', style: 'flex:none' }, h('button', { class: 'btn', disabled: !!finding, onclick: () => findFiles('routes') }, 'Auto find'), h('button', { class: 'btn', onclick: () => doImport('routes') }, 'Replace…'))));
   }
 
   root.append(h('div', { class: 'grid stats' },

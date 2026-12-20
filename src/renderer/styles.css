@@ -187,6 +187,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .callout { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .callout.ok { border-color: color-mix(in srgb, var(--green) 45%, var(--border)); background: var(--green-bg); }
 .callout.warn { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); background: var(--amber-bg); }
+.callout.bad { border-color: color-mix(in srgb, var(--red) 55%, var(--border)); background: var(--red-bg, color-mix(in srgb, var(--red) 12%, var(--panel))); }
 .search { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); min-width: 260px; }
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 

@@ -57,6 +57,44 @@ const AUTO_FIND_MAX_TRIES = 8;
 // A PDF named with today's date may have been downloaded up to two days early.
 const AUTO_FIND_EARLY_MS = 2 * 24 * 3600 * 1000;
 
+/**
+ * Cortex names the Routes export like "Routes_DHO8_2026-12-20_12_55 (CST).xlsx": station, date,
+ * then the time it was downloaded. Returns the station and date, or null for any other name.
+ */
+function routesFileNameInfo(fileName) {
+  const m = /^Routes_([A-Za-z0-9]+)_(\d{4}-\d{2}-\d{2})(?!\d)/i.exec(String(fileName || ''));
+  return m ? { station: m[1].toUpperCase(), date: m[2] } : null;
+}
+
+const prettyDay = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+/**
+ * Compares the station and date in the Routes file's name with the ones printed on the route
+ * sheet PDF. Route codes repeat from day to day, so yesterday's Routes file would otherwise match
+ * today's PDF and send sheets to yesterday's drivers. Returns null when they agree, or when
+ * either file is missing or the Routes file's name doesn't follow Cortex's pattern.
+ */
+function routesMismatch(run) {
+  const info = run.routesFile && routesFileNameInfo(run.routesFile.fileName);
+  if (!info || !run.pdf || !run.station || !run.date) return null;
+  const station = info.station !== String(run.station).toUpperCase();
+  const date = info.date !== run.date;
+  if (!station && !date) return null;
+  const what = station && date ? 'a different station and day' : station ? 'a different station' : 'a different day';
+  return {
+    station,
+    date,
+    routesFile: `${info.station} on ${prettyDay(info.date)}`,
+    pdf: `${String(run.station).toUpperCase()} on ${prettyDay(run.date)}`,
+    message: `The Routes file is for ${what} than the route sheet PDF.`,
+    detail: `The Routes file is for ${info.station} on ${prettyDay(info.date)}. The route sheets are for ${String(run.station).toUpperCase()} on ${prettyDay(run.date)}. `
+      + 'Route sheets could go to the wrong drivers. Load the Routes file that goes with this PDF.',
+  };
+}
+
 /** Guesses what kind of file this is from its extension and headers. */
 async function detectKind(filePath, buffer) {
   const ext = path.extname(filePath).toLowerCase();
@@ -201,6 +239,7 @@ class Service {
         cycle: this.run.cycle,
         pdf: this.run.pdf,
         routesFile: this.run.routesFile,
+        routesMismatch: routesMismatch(this.run),
         sheetCount: this.run.sheets.length,
         checkFailures: this.run.sheets.filter((s) => !s.check.ok).map((s) => s.routeCode),
         sent: this.run.sent,
@@ -773,6 +812,7 @@ class Service {
       alreadySent: ready.filter((r) => this.run.sent[r.routeCode]).length,
       cantSend: ready.filter((r) => !this.run.sent[r.routeCode] && this.sendProblem(r)).length,
       fromAddress: this.emailConfig().fromAddress,
+      routesMismatch: routesMismatch(this.run),
     };
   }
 
@@ -996,4 +1036,4 @@ function renderSummaryCsv(dist) {
   return lines.join('\r\n');
 }
 
-module.exports = { Service, runIdFor, runLabel, detectKind, renderSummaryHtml, summarizeRun, addMonth, STATE_LABEL, DRAFT_ID };
+module.exports = { Service, runIdFor, runLabel, detectKind, routesFileNameInfo, routesMismatch, renderSummaryHtml, summarizeRun, addMonth, STATE_LABEL, DRAFT_ID };

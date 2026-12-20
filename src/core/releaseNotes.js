@@ -6,6 +6,16 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.8',
+    items: [
+      'The app now warns you if the Routes file does not go with the route sheet PDF.',
+      'It checks the station and the day in the Routes file\'s name against the ones printed on the route sheets.',
+      'If they are different, a red box on the Distribute page tells you which day and station each file is for.',
+      'The same warning shows on the pad check before you email everyone, so sheets do not go to the wrong drivers.',
+      'To fix it, click "Auto find" or "Replace…" in the red box and load the right Routes file.',
+    ],
+  },
+  {
     version: '1.5.6',
     items: [
       'New "Auto find all" button on the Distribute page. Click it and the app looks in your Downloads folder and loads your files for you.',

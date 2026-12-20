@@ -12,7 +12,7 @@ const { distribute } = require('../src/core/matcher');
 const { buildEml, extractPages } = require('../src/core/exporter');
 const { renderEmailHtml } = require('../src/core/emailRender');
 const { Store } = require('../src/core/store');
-const { Service, detectKind } = require('../src/core/service');
+const { Service, detectKind, routesFileNameInfo } = require('../src/core/service');
 const { ASSOCIATES_CSV, ROUTES_CSV, SHEETS, buildRouteSheetPdf } = require('./fixtures');
 
 let pdfBuffer;
@@ -888,6 +888,41 @@ test('Service: finding files never uses yesterday\'s PDF or Routes file', async 
     assert.deepEqual(roster.imported.map((x) => x.fileName), ['AssociateData (1).csv']);
     const again = await sv.importFromFolder(dl, { kinds: ['associates'], now: tomorrow });
     assert.deepEqual([again.imported, again.already], [[], ['associates']]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Service: warns when the Routes file is for another day or station than the PDF', async () => {
+  assert.deepEqual(routesFileNameInfo('Routes_DHO8_2026-12-20_12_55 (CST).xlsx'), { station: 'DHO8', date: '2026-12-20' });
+  assert.deepEqual(routesFileNameInfo('routes_dho8_2026-12-20_12_55 (CST) (1).csv'), { station: 'DHO8', date: '2026-12-20' });
+  assert.equal(routesFileNameInfo('Routes.csv'), null);
+  assert.equal(routesFileNameInfo('My Routes_DHO8_2026-12-20.xlsx'), null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const put = (name, data) => { const f = path.join(dir, name); fs.writeFileSync(f, data); return f; };
+    const sv = new Service(new Store(path.join(dir, 'data')));
+    // Only one of the two files: nothing to compare yet.
+    await sv.importFile(put('Routes_XYZ1_2026-09-23_09_41 (PDT).csv', ROUTES_CSV));
+    assert.equal(sv.state().run.routesMismatch, null);
+    // The PDF is for XYZ1 on Sep 24, the Routes file says Sep 23.
+    await sv.importFile(put('sheets.pdf', pdfBuffer));
+    let mm = sv.state().run.routesMismatch;
+    assert.deepEqual([mm.station, mm.date], [false, true]);
+    assert.match(mm.message, /a different day/);
+    assert.match(mm.detail, /XYZ1 on Wed, Sep 23, 2026.*XYZ1 on Thu, Sep 24, 2026/);
+    assert.equal(sv.sendPlan().routesMismatch.date, true, 'the check before emailing carries the warning too');
+    // Another station on the right day.
+    await sv.importFile(put('Routes_ABC2_2026-09-24_09_41 (PDT).csv', ROUTES_CSV));
+    mm = sv.state().run.routesMismatch;
+    assert.deepEqual([mm.station, mm.date], [true, false]);
+    // The right file clears it, and so does a name that says nothing.
+    await sv.importFile(put('Routes_XYZ1_2026-09-24_09_41 (PDT).csv', ROUTES_CSV));
+    assert.equal(sv.state().run.routesMismatch, null);
+    assert.equal(sv.sendPlan().routesMismatch, null);
+    await sv.importFile(put('Routes.csv', ROUTES_CSV));
+    assert.equal(sv.state().run.routesMismatch, null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
