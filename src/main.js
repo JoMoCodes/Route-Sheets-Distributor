@@ -227,6 +227,10 @@ function registerIpc() {
       }
     }
   });
+  handle('checkEmailSetup', (input) => service.checkEmailSetup(input));
+  handle('skipEmailSetup', () => service.skipEmailSetup());
+  handle('googleOffer', () => service.googleOffer());
+  handle('requestGoogleAccess', (email) => service.requestGoogleAccess(email, app.getVersion()));
   handle('cancelGoogleSignIn', () => service.cancelGoogleSignIn());
   handle('googleSignOut', () => service.googleSignOut());
 

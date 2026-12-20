@@ -20,6 +20,12 @@ const CONFIG_FILE = path.join(__dirname, '..', '..', 'google-oauth.config.json')
 // Email settings page shows the link only once this no longer says YOUR-DOMAIN.
 const PRIVACY_POLICY_URL = 'https://YOUR-DOMAIN/privacy';
 
+// While Google is still approving Sign in with Google, only Gmail addresses we have added can use
+// it. The set-up screen's "Ask to be added" button posts the address here; the website emails it
+// to support (see website/api/request-access.js).
+const ACCESS_REQUEST_URL = 'https://routesheets.deliverytrainer.com/api/request-access';
+const SUPPORT_EMAIL = 'support@deliverytrainer.com';
+
 const isPlaceholder = (v) => !v || /^YOUR[-_]/.test(v) || v.includes('YOUR-DOMAIN');
 const clean = (v) => (typeof v === 'string' && !isPlaceholder(v.trim()) ? v.trim() : '');
 
@@ -37,4 +43,4 @@ function loadGoogleConfig({ env = process.env, file = CONFIG_FILE } = {}) {
 /** The privacy policy link to show, or "" while it is still the placeholder. */
 const privacyPolicyUrl = () => (isPlaceholder(PRIVACY_POLICY_URL) ? '' : PRIVACY_POLICY_URL);
 
-module.exports = { CONFIG_FILE, PRIVACY_POLICY_URL, loadGoogleConfig, privacyPolicyUrl };
+module.exports = { CONFIG_FILE, PRIVACY_POLICY_URL, ACCESS_REQUEST_URL, SUPPORT_EMAIL, loadGoogleConfig, privacyPolicyUrl };

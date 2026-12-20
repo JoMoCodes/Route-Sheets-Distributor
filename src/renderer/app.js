@@ -24,6 +24,10 @@ const $ = (id) => document.getElementById(id);
 let S = null;
 const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], launchTimes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
 
+// The "set up your email first" screen and the "ask to be added" box (see the section near Email settings).
+ui.setup = { from: '', password: '', apOpen: false, checking: false, error: '', done: false, testing: false, tested: '' };
+ui.access = { open: false, email: '', busy: false };
+
 const STATE_INFO = {
   ready: { label: 'Ready to send', tone: 'green' },
   'needs-decision': { label: 'Needs your decision', tone: 'amber' },
@@ -64,6 +68,7 @@ const byState = (state) => S.distribution.routes.filter((r) => r.state === state
 // ---------- layout ----------
 function render() {
   if (!S) return;
+  renderSetup();
   renderNav();
   $('runLabel').textContent = S.run.label;
   renderTopActions();
@@ -1274,7 +1279,7 @@ const HELP = {
   firstTime: [
     ['Open ', { go: 'distribute', text: 'Distribute' }, ' in the left menu.'],
     ['On the ', { b: 'Associate Data' }, ' box, click ', { b: 'Import…' }, ' and pick your driver list. Click the ', { b: '?' }, ' on the box to see where to download it.'],
-    ['Want to email sheets straight from the app? Open ', { go: 'email', text: 'Email settings' }, ' and click ', { b: 'Sign in with Google' }, '. Pick your Gmail account in the web browser and click Allow.'],
+    ['The app asks you to set up email the first time you open it. To change it later, open ', { go: 'email', text: 'Email settings' }, ' and click ', { b: 'Sign in with Google' }, '. Pick your Gmail account in the web browser and click Allow.'],
     ['Click ', { b: 'Send test email' }, ' to check it works. Look in your inbox (and spam folder).'],
     ['You only do this once. Import the driver list again when someone new starts or an email changes.'],
   ],
@@ -1507,13 +1512,15 @@ function applyGoogleResult(settings) {
 
 async function googleSignIn() {
   if (ui.googleBusy) return;
+  const settingUp = setupActive();
   ui.googleBusy = 'in';
   render();
   const r = await call('googleSignIn');
   ui.googleBusy = false;
   if (r.ok && r.result) {
     applyGoogleResult(r.result);
-    toast(`Signed in as ${r.result.google.email}. Route sheets will be sent from that address. Click "Send test email" to check it works.`, 'ok');
+    if (settingUp) ui.setup.done = true;
+    else toast(`Signed in as ${r.result.google.email}. Route sheets will be sent from that address. Click "Send test email" to check it works.`, 'ok');
   }
   render();
 }
@@ -1531,9 +1538,212 @@ async function googleSignOut() {
   render();
 }
 
+// ---------- set up email first ----------
+// Until email is set up once on this computer, the app shows only this screen. People who already
+// had email working never see it.
+
+/** True while the set-up screen covers the app: email is not set up yet, or the "Email is set up" page is still showing. */
+const setupActive = () => !!(S && S.email.setupRequired) || ui.setup.done;
+
+async function ensureEmailSettings() {
+  if (ui.emailSettings) return true;
+  const r = await api.emailSettings();
+  if (r.ok) ui.emailSettings = r.result;
+  return r.ok;
+}
+
+function renderSetup() {
+  const on = setupActive();
+  const box = $('setup');
+  // The app behind the screen can't be clicked or reached with the Tab key.
+  document.querySelector('.sidebar').inert = on;
+  document.querySelector('main').inert = on;
+  box.hidden = !on;
+  if (!on) return box.replaceChildren();
+  if (!ui.emailSettings) {
+    box.replaceChildren(setupBrand(), h('div', { class: 'panel setup-card' }, 'Loading…'));
+    if (!ui.setup.loading) {
+      ui.setup.loading = true;
+      ensureEmailSettings().then((ok) => { ui.setup.loading = false; if (ok) render(); });
+    }
+    return;
+  }
+  const scroll = box.scrollTop;
+  const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.setup : null;
+  box.replaceChildren(setupBrand(), ui.setup.done ? setupDoneCard() : setupCard(),
+    h('div', { class: 'setup-foot' }, ui.setup.done ? 'You can change this later in Email settings.' : 'You only do this once on this computer. You can change it later in Email settings.'));
+  box.scrollTop = scroll;
+  const again = focused && box.querySelector(`[data-setup="${focused}"]`);
+  if (again) again.focus();
+}
+
+const setupBrand = () => h('div', { class: 'setup-brand' },
+  h('div', { class: 'brand-mark' }, 'RS'),
+  h('div', {}, h('div', { class: 'brand-name' }, 'Route Sheet'), h('div', { class: 'brand-sub' }, 'Distributor')));
+
+function setupCard() {
+  const s = ui.emailSettings;
+  const st = ui.setup;
+  const g = s.google;
+
+  const google = !g.available ? null : h('div', { class: 'setup-google' },
+    ui.googleBusy === 'in'
+      ? [
+        h('div', { class: 'field-label' }, 'Finish signing in in your web browser'),
+        h('div', { class: 'field-hint' }, 'A Google page has opened in your web browser. Pick the Gmail account to send from and click Allow. Then come back here.'),
+        h('div', {}, h('button', { class: 'btn small', onclick: () => api.cancelGoogleSignIn() }, 'Cancel')),
+      ]
+      : [
+        h('div', { class: 'field-label' }, 'The easy way'),
+        h('div', {}, googleButton()),
+        h('div', { class: 'field-hint' }, 'Opens Google in your web browser. Pick the Gmail account to send from and click Allow. The app can only send email. It cannot read your mail.'),
+      ],
+    accessRequestBox());
+
+  const appPassword = h('div', { class: 'form' },
+    h('ol', { class: 'steps' },
+      h('li', {}, 'Turn on 2-Step Verification in your Google Account, under Security.'),
+      h('li', {}, 'Open ', h('a', { href: 'https://myaccount.google.com/apppasswords', target: '_blank' }, 'myaccount.google.com/apppasswords'), ', type a name like "Route Sheets" and click Create.'),
+      h('li', {}, 'Copy the 16-letter password Google shows and paste it below.')),
+    h('label', { class: 'field' },
+      h('span', { class: 'field-label' }, 'Gmail address to send from'),
+      h('input', { class: 'input', type: 'email', placeholder: 'dispatch@gmail.com', value: st.from, 'data-setup': 'from', oninput: (e) => { st.from = e.target.value; } })),
+    h('label', { class: 'field' },
+      h('span', { class: 'field-label' }, 'App Password'),
+      h('input', { class: 'input', type: 'password', autocomplete: 'off', placeholder: 'abcd efgh ijkl mnop', value: st.password, 'data-setup': 'password',
+        oninput: (e) => { st.password = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') checkSetup(); } }),
+      h('span', { class: 'field-hint' }, 'The 16-letter App Password from Google, not your normal password.')),
+    st.error ? h('div', { class: 'field-error' }, st.error) : null,
+    h('div', {}, h('button', { class: 'btn primary', disabled: st.checking, 'data-setup': 'check', onclick: checkSetup }, st.checking ? 'Checking with Gmail…' : 'Check and continue')),
+    h('div', { class: 'field-hint' }, 'The app checks the password with Gmail before it lets you in.'));
+
+  // With no Google sign-in in this copy of the app, the App Password is the only way, so it is not folded away.
+  let alt;
+  if (g.available) {
+    alt = h('details', { class: 'setup-alt', open: st.apOpen }, h('summary', {}, 'Use a Gmail App Password instead'), appPassword);
+    alt.addEventListener('toggle', () => { st.apOpen = alt.open; });
+  } else {
+    alt = h('div', { class: 'setup-alt' }, h('div', { class: 'field-label' }, 'Use a Gmail App Password'), appPassword);
+  }
+
+  return h('div', { class: 'panel setup-card' },
+    h('div', { class: 'setup-step' }, 'Welcome · One thing first'),
+    h('h2', {}, 'Set up your email'),
+    h('p', { class: 'muted' }, 'The app emails each driver their route sheet from your own Gmail. Set that up now, then you can start using the app.'),
+    google,
+    google ? h('div', { class: 'setup-or' }, 'or') : null,
+    alt,
+    s.canStorePassword ? null : h('div', { class: 'callout warn' },
+      h('div', {}, "This computer can't keep a password or sign-in safe, so email can't be set up here. You can still use the app and copy each route sheet into your own email."),
+      h('button', { class: 'btn small', onclick: () => call('skipEmailSetup') }, 'Continue without email')));
+}
+
+async function checkSetup() {
+  const st = ui.setup;
+  if (st.checking) return;
+  st.checking = true;
+  st.error = '';
+  render();
+  const r = await api.checkEmailSetup({ fromAddress: st.from, password: st.password });
+  st.checking = false;
+  if (r.state) S = r.state;
+  if (r.ok) {
+    ui.emailSettings = r.result;
+    ui.emailDraft = null;
+    st.password = '';
+    st.done = true;
+  } else {
+    st.error = r.error;
+  }
+  render();
+}
+
+function setupDoneCard() {
+  const s = ui.emailSettings;
+  const st = ui.setup;
+  return h('div', { class: 'panel setup-card' },
+    h('div', { class: 'done-mark' }, '✓'),
+    h('h2', {}, 'Email is set up'),
+    h('p', { class: 'muted' }, 'Route sheets will be sent from ', h('b', { class: 'setup-sender' }, s.sender), s.method === 'google' ? ' using your Google sign-in.' : ' using the App Password.'),
+    h('div', { class: 'callout ok' },
+      h('div', {}, st.tested ? `A test email was sent to ${st.tested}. Check that inbox, and its spam folder.` : 'Want to be sure? Send yourself a test email.'),
+      h('button', { class: 'btn small', disabled: st.testing, onclick: async () => {
+        st.testing = true;
+        render();
+        const r = await call('testEmail', '');
+        st.testing = false;
+        if (r.ok) st.tested = r.result;
+        render();
+      } }, st.testing ? 'Sending…' : st.tested ? 'Send another' : 'Send test email')),
+    h('div', { class: 'setup-actions' },
+      h('button', { class: 'btn primary big', 'data-setup': 'start', onclick: () => { st.done = false; render(); } }, 'Start using the app')));
+}
+
+/**
+ * "Not an approved user yet?" While Google is still approving Sign in with Google, only Gmail
+ * addresses we have added can use it. This sends us the address to add. It redraws itself, so it
+ * also works inside a pop-up.
+ */
+function accessRequestBox() {
+  const a = ui.access;
+  const box = h('div', { class: 'access-box' });
+  const send = async () => {
+    if (a.busy) return;
+    a.busy = true;
+    draw();
+    const r = await api.requestGoogleAccess(a.email);
+    a.busy = false;
+    if (r.ok) {
+      if (ui.emailSettings) ui.emailSettings.google.accessRequest = r.result;
+      a.open = false;
+      a.email = '';
+    } else {
+      toast(r.error, 'error');
+    }
+    draw();
+  };
+  function draw() {
+    const sent = ui.emailSettings && ui.emailSettings.google.accessRequest;
+    const kids = [h('div', {}, h('b', {}, 'Not an approved user yet? '), 'Google sign-in is new, so for now it only works for people we have added. Ask us and we will add your Gmail address.')];
+    if (a.open) {
+      const input = h('input', { class: 'input', type: 'email', placeholder: 'your.address@gmail.com', value: a.email, disabled: a.busy,
+        oninput: (e) => { a.email = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') send(); } });
+      kids.push(
+        h('div', { class: 'access-row' }, input, h('button', { class: 'btn primary', disabled: a.busy, onclick: send }, a.busy ? 'Sending…' : 'Send request')),
+        h('div', { class: 'field-hint' }, 'Type the Gmail address you want to send route sheets from. We will email you there when you are added. Until then, you can use the App Password way.'));
+      setTimeout(() => { if (!a.busy && document.contains(input) && document.activeElement !== input && !a.email) input.focus(); });
+    } else if (sent) {
+      kids.push(h('div', { class: 'access-sent' }, h('b', {}, '✓ Request sent'), ` for ${sent.email}. We will email you there when you are added. Until then, you can use the App Password way. `,
+        h('button', { class: 'link', onclick: () => { a.open = true; draw(); } }, 'Ask for a different address')));
+    } else {
+      kids.push(h('div', {}, h('button', { class: 'btn', onclick: () => { a.open = true; draw(); } }, 'Ask to be added')));
+    }
+    box.replaceChildren(...kids);
+  }
+  draw();
+  return box;
+}
+
+/** Once, for people who already send with an App Password: offers Sign in with Google. Keeping what they have is fine. */
+async function checkGoogleOffer() {
+  if (setupActive()) return;
+  const r = await api.googleOffer();
+  if (!r.ok || !r.result) return;
+  if (!(await ensureEmailSettings())) return;
+  showModal(h('div', { class: 'modal panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'googleOfferTitle' },
+    h('h2', { id: 'googleOfferTitle' }, 'A simpler way to send emails'),
+    h('div', { class: 'modal-body' },
+      h('p', { style: 'margin:0' }, 'You send route sheets from ', h('b', {}, r.result.sender), ' with an App Password. That keeps working, and you do not have to change anything.'),
+      h('p', { class: 'muted', style: 'margin:0' }, 'If you like, you can switch to Sign in with Google. There is no password to make or paste. You can switch back any time in Email settings.'),
+      accessRequestBox()),
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn primary', onclick: closeModal }, 'Keep what I have'),
+      googleButton('Sign in with Google', async () => { closeModal(); await openEmailSettings(); googleSignIn(); }))));
+}
+
 /** The "Sign in with Google" button, drawn to Google's guidelines: their "G" mark, their wording, light or dark. */
-function googleButton(label = 'Sign in with Google') {
-  return h('button', { class: 'google-btn', type: 'button', onclick: googleSignIn },
+function googleButton(label = 'Sign in with Google', onclick = googleSignIn) {
+  return h('button', { class: 'google-btn', type: 'button', onclick },
     h('img', { src: 'google-g.svg', alt: '', width: 18, height: 18 }), h('span', {}, label));
 }
 
@@ -1567,6 +1777,7 @@ function googleBox(s) {
     h('div', {}, googleButton()),
     h('div', { class: 'field-hint' }, 'Opens Google in your web browser. Pick the Gmail account to send from and click Allow. The app can only send email. It cannot read your mail.'),
     !s.canStorePassword ? h('div', { class: 'field-hint' }, "This computer can't store a sign-in securely, so this may not work here.") : null,
+    accessRequestBox(),
     g.privacyUrl ? h('div', { class: 'field-hint' }, h('a', { href: g.privacyUrl, target: '_blank' }, 'Privacy policy')) : null);
 }
 
@@ -1834,6 +2045,7 @@ api.onEmailProgress((p) => {
   if (notes.ok) ui.releaseNotes = notes.result;
   const news = await api.whatsNewOnStart();
   if (news.ok) showWhatsNew(news.result);
+  checkGoogleOffer();
   checkAssociatesAge();
   checkNewDay();
 })();

@@ -6,13 +6,23 @@
 
 const RELEASE_NOTES = [
   {
-    version: '1.5.9',
+    version: '1.5.10',
     items: [
       'The app now times how long it takes to open, every time you open it.',
       'You can see the last 10 times at the top of the Features log page, under "How fast the app opens".',
       'Each time is split into three parts: Windows starting the app, the app getting ready, and showing the screen. This tells us where a slow start comes from.',
       'Click "Copy" there to copy the times, so you can paste them into a message.',
       'The app does a little less work when it opens. It waits a few seconds before it checks for an update, so the check does not slow the start.',
+    ],
+  },
+  {
+    version: '1.5.9',
+    items: [
+      'New installs now start with a "Set up your email" page. You set up email once, then you can use the app.',
+      'The easy way is "Sign in with Google". The other way is a Gmail App Password. The app checks the password with Gmail before it lets you in.',
+      'If your email was already set up, nothing changes for you. You will not see that page.',
+      'Sign in with Google is still being approved by Google, so it only works for people we have added. A new "Ask to be added" button sends us your Gmail address so we can add you. It is on the "Set up your email" page and in Email settings.',
+      'If you send with an App Password, the app asks one time if you want to switch to Sign in with Google. Click "Keep what I have" to stay as you are.',
     ],
   },
   {
