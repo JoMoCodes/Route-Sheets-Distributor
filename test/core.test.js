@@ -378,7 +378,13 @@ test('Email all: sends one email per ready route with its PDF page, marks each s
     assert.ok(ready.includes('CX101'));
     assert.equal(t.log.verified, 1, 'one login for the whole batch');
     assert.equal(t.log.closed, 1);
-    assert.deepEqual(progress.at(-1), { done: unsent.length, total: unsent.length, routeCode: unsent.at(-1) });
+    const last = progress.at(-1);
+    assert.deepEqual({ done: last.done, total: last.total, routeCode: last.routeCode }, { done: unsent.length, total: unsent.length, routeCode: unsent.at(-1) });
+    assert.equal(progress.filter((p) => p.ok === true).length, out.sent.length, 'each email that went out is reported');
+    assert.ok(progress.filter((p) => p.ok === false).every((p) => p.error), 'each failure comes with its reason');
+    assert.deepEqual(progress[0].routes.map((r) => r.routeCode), unsent, 'the first update lists every email that will go out');
+    assert.ok(progress[0].routes.every((r) => r.names.length), 'with the driver names');
+    assert.deepEqual(progress[1], { done: 0, total: unsent.length, routeCode: unsent[0], sending: true });
 
     const m = t.log.sent.find((x) => x.subject.includes('CX101'));
     assert.deepEqual(m.from, { name: 'Dispatch', address: 'dispatch@gmail.com' });

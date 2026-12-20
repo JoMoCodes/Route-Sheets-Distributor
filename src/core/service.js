@@ -694,6 +694,7 @@ class Service {
         const e = await buildRouteEmail(this.sheet(code), route.recipients, pdf);
         jobs.push({
           routeCode: code,
+          names: route.recipients.map((p) => p.name),
           to: route.recipients.map((p) => p.email),
           details: this.sentDetails(code, route),
           message: mailer.buildMessage(config, {
@@ -707,9 +708,11 @@ class Service {
       }
       if (!jobs.length) return result;
 
-      onProgress({ done: 0, total: jobs.length });
+      // `routes` lets the "Email all" window list every email before the first one goes out.
+      onProgress({ done: 0, total: jobs.length, routes: jobs.map((j) => ({ routeCode: j.routeCode, names: j.names })) });
       session = await this.openEmailSession();
       for (const [i, job] of jobs.entries()) {
+        onProgress({ done: i, total: jobs.length, routeCode: job.routeCode, sending: true });
         const r = await session.send(job.message);
         if (r.ok) {
           run.sent[job.routeCode] = { how: 'emailed', at: new Date().toISOString(), to: job.to, ...job.details };
@@ -721,7 +724,7 @@ class Service {
           result.failed.push({ routeCode: job.routeCode, error: r.error });
         }
         this.store.saveRun(run);
-        onProgress({ done: i + 1, total: jobs.length, routeCode: job.routeCode });
+        onProgress({ done: i + 1, total: jobs.length, routeCode: job.routeCode, ok: r.ok, error: r.ok ? null : r.error });
       }
       return result;
     } finally {

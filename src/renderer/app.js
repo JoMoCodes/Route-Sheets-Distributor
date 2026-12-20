@@ -126,11 +126,12 @@ function renderTopActions() {
     }, `Export all (${c.ready})`),
     h('button', {
       class: 'btn primary',
-      disabled: !!ui.sending || !S.email.unsent,
+      disabled: sendWin ? false : !!ui.sending || !S.email.unsent,
       title: S.email.problem
         ? 'Set up email in Email settings to send route sheets straight from the app'
         : 'Email every ready route sheet that is not marked as sent yet, each to its own driver',
-      onclick: emailAll,
+      // While "Email all" is running, the button brings its window back if it was hidden.
+      onclick: sendWin ? () => { if (!sendWin.dialog.isConnected) showModal(sendWin.dialog); } : emailAll,
     }, ui.sending ? `Sending ${ui.sending.done} of ${ui.sending.total}…` : `Email all (${S.email.unsent})`),
   );
 }
@@ -158,11 +159,149 @@ async function emailAll() {
   const p = await api.sendPlan();
   if (!p.ok) return toast(p.error, 'error');
   showPadCheck(p.result, async () => {
-    const r = await call('emailAll', true);
+    const w = showSendProgress(p.result.total);
+    const r = (await api.emailAll(true)) || { ok: false };
+    if (r.state) S = r.state;
     ui.sending = null;
+    sendWin = null;
     render();
-    if (r.ok && r.result) reportSend(r.result);
+    finishSendProgress(w, r);
   });
+}
+
+// ---------- the "Email all" window ----------
+// Opens when "Email all" starts and shows every email going out, one by one. It can be hidden
+// while the emails keep sending; the top button brings it back.
+let sendWin = null;
+
+function svg(viewBox, ...paths) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = document.createElementNS(NS, 'svg');
+  el.setAttribute('viewBox', viewBox);
+  el.setAttribute('aria-hidden', 'true');
+  for (const d of paths) {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    el.append(p);
+  }
+  return el;
+}
+const ICON = {
+  sheet: () => svg('0 0 24 24', 'M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 12h6M9 15h6M9 18h4'),
+  envelope: () => svg('0 0 24 24', 'M3 6h18v12H3z', 'M3 7l9 7 9-7'),
+  inbox: () => svg('0 0 24 24', 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M4 21c0-4 3.6-6 8-6s8 2 8 6'),
+  check: () => svg('0 0 24 24', 'M5 12.5l4.5 4.5L19 7.5'),
+  cross: () => svg('0 0 24 24', 'M7 7l10 10M17 7L7 17'),
+};
+
+function showSendProgress(total) {
+  const w = { total, sent: 0, failed: 0, rows: new Map() };
+  w.arrived = h('span', { class: 'send-arrived' }, '0');
+  w.to = h('div', { class: 'send-end' }, h('div', { class: 'send-end-icon' }, ICON.inbox(), w.arrived), 'Drivers');
+  w.hero = h('div', { class: 'send-hero waiting' },
+    h('div', { class: 'send-end' }, h('div', { class: 'send-end-icon' }, ICON.sheet()), 'Route sheets'),
+    h('div', { class: 'send-track' }),
+    w.to);
+  w.title = h('h2', { id: 'sendTitle' }, 'Sending route sheets');
+  w.count = h('div', { class: 'send-count', role: 'status' }, 'Getting the emails ready…');
+  w.fill = h('div', { class: 'send-bar-fill' });
+  w.list = h('div', { class: 'send-list' });
+  w.note = h('span', { class: 'muted send-note' }, 'You can hide this window. The emails keep sending.');
+  w.button = h('button', { class: 'btn', onclick: closeModal }, 'Hide');
+  w.dialog = h('div', { class: 'modal panel send-win', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sendTitle' },
+    w.title, w.hero,
+    h('div', {}, w.count, h('div', { class: 'send-bar' }, w.fill)),
+    w.list,
+    h('div', { class: 'toolbar', style: 'justify-content:space-between' }, w.note, w.button));
+  sendWin = w;
+  showModal(w.dialog);
+  return w;
+}
+
+function setSendRow(row, tone, label, detail) {
+  row.el.className = `send-row ${tone}`;
+  const mark = tone === 'sending' ? h('span', { class: 'send-spinner' }) : tone === 'sent' ? ICON.check() : tone === 'failed' ? ICON.cross() : null;
+  row.status.replaceChildren(...[mark, label].filter(Boolean));
+  row.detail.textContent = detail || '';
+  row.detail.hidden = !detail;
+}
+
+function updateSendProgress(w, p) {
+  if (p.routes) {
+    w.total = p.total;
+    w.hero.classList.remove('waiting');
+    w.list.replaceChildren(...p.routes.map((r) => {
+      const row = { status: h('span', { class: 'send-status' }), detail: h('div', { class: 'send-detail', hidden: true }) };
+      row.el = h('div', { class: 'send-row' },
+        h('div', { class: 'send-who' }, h('span', { class: 'send-code' }, r.routeCode), h('span', { class: 'send-names' }, r.names.join(', ')), row.detail),
+        row.status);
+      setSendRow(row, 'waiting', 'Waiting');
+      w.rows.set(r.routeCode, row);
+      return row.el;
+    }));
+  }
+  const row = w.rows.get(p.routeCode);
+  if (row && p.sending) {
+    setSendRow(row, 'sending', 'Sending…');
+    row.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } else if (row && p.ok) {
+    w.sent++;
+    setSendRow(row, 'sent', 'Sent');
+    // One envelope flies from the route sheets to the drivers for every email that goes out.
+    const fly = h('div', { class: 'send-fly' }, ICON.envelope());
+    fly.addEventListener('animationend', () => {
+      fly.remove();
+      w.arrived.textContent = String(w.sent);
+      w.to.classList.remove('bump');
+      void w.to.offsetWidth; // restarts the little bounce
+      w.to.classList.add('bump');
+    });
+    w.hero.append(fly);
+    // With motion turned off there is no flight to wait for.
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { fly.remove(); w.arrived.textContent = String(w.sent); }
+  } else if (row && p.ok === false) {
+    w.failed++;
+    setSendRow(row, 'failed', 'Not sent', p.error);
+  }
+  w.count.textContent = `${p.done} of ${p.total} sent`;
+  w.fill.style.width = `${p.total ? Math.round((p.done / p.total) * 100) : 0}%`;
+}
+
+/** Turns the window into the result: a green tick when everything went out, amber when some did not. */
+function finishSendProgress(w, r) {
+  // Window was hidden: say how it went in the corner instead, like before.
+  if (!w.dialog.isConnected) {
+    if (r.ok && r.result) reportSend(r.result);
+    else if (!r.ok) toast(r.error, 'error');
+    return;
+  }
+  const res = r.ok && r.result ? r.result : { sent: [], failed: [], skipped: [] };
+  const n = res.sent.length;
+  const bad = res.failed.length + res.skipped.length;
+  const tone = !r.ok ? 'failed' : bad ? 'warn' : 'ok';
+  w.title.textContent = !r.ok ? 'The emails could not be sent' : bad ? 'Some emails did not go out' : 'All sent';
+  w.hero.className = `send-hero done ${tone}`;
+  w.hero.replaceChildren(
+    h('div', { class: 'send-done-mark' }, tone === 'ok' ? ICON.check() : tone === 'warn' ? '!' : ICON.cross()),
+    h('div', { class: 'send-done-text' }, !r.ok ? r.error
+      : `${plural(n, 'route sheet')} emailed${res.failed.length ? `. ${res.failed.length} could not be sent` : ''}${res.skipped.length ? `. ${res.skipped.length} skipped` : ''}.`));
+  w.count.textContent = r.ok ? `${n} of ${w.total} sent` : 'Nothing was sent';
+  w.fill.style.width = r.ok ? '100%' : '0%';
+  w.fill.classList.toggle('warn', tone !== 'ok');
+  for (const x of res.skipped) {
+    const row = { status: h('span', { class: 'send-status' }), detail: h('div', { class: 'send-detail' }) };
+    row.el = h('div', { class: 'send-row' }, h('div', { class: 'send-who' }, h('span', { class: 'send-code' }, x.routeCode), row.detail), row.status);
+    setSendRow(row, 'failed', 'Skipped', x.reason);
+    w.list.append(row.el);
+  }
+  // The ones that need attention go to the top so they are not missed in a long list.
+  const trouble = [...w.list.children].filter((el) => el.classList.contains('failed'));
+  w.list.prepend(...trouble);
+  w.list.scrollTop = 0;
+  w.note.textContent = bad ? 'Fix the ones in red, then click Email all again to send just those.' : '';
+  w.button.textContent = 'Done';
+  w.button.className = 'btn primary';
+  w.button.focus();
 }
 
 /**
@@ -1341,6 +1480,7 @@ api.onDisplayChanged((d) => { applyDisplay(d); if (S && ui.view === 'help') rend
 api.onEmailProgress((p) => {
   ui.sending = p;
   if (S) renderTopActions();
+  if (sendWin) updateSendProgress(sendWin, p);
 });
 
 (async function boot() {
