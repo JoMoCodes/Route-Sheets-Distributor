@@ -6,7 +6,7 @@
 
 const RELEASE_NOTES = [
   {
-    version: '1.5.10',
+    version: '1.5.11',
     items: [
       'New "Change Appearance" button at the bottom left, under Light mode. Click it for a frosted look, where your desktop\'s colors show softly through the window.',
       'Click it again to go back to the plain look. The app remembers your choice.',
@@ -15,6 +15,16 @@ const RELEASE_NOTES = [
       'The frosted look turns plain while another window is in front. That is how Windows does it.',
       'If High contrast is on, the app stays plain so the text is as easy to read as possible.',
       'You can also pick Plain or Frosted on the How to use page, under "Make the app easier to see".',
+    ],
+  },
+  {
+    version: '1.5.10',
+    items: [
+      'The app now times how long it takes to open, every time you open it.',
+      'You can see the last 10 times at the top of the Features log page, under "How fast the app opens".',
+      'Each time is split into three parts: Windows starting the app, the app getting ready, and showing the screen. This tells us where a slow start comes from.',
+      'Click "Copy" there to copy the times, so you can paste them into a message.',
+      'The app does a little less work when it opens. It waits a few seconds before it checks for an update, so the check does not slow the start.',
     ],
   },
   {

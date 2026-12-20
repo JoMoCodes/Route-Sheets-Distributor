@@ -8,6 +8,9 @@ const { app } = require('electron');
 let autoUpdater = null;
 let status = { state: 'idle', version: null, percent: null, message: null };
 let notify = () => {};
+let startTimer = null;
+// The first check waits a moment so it does not compete with the app opening.
+const START_DELAY_MS = 5000;
 
 function set(next) {
   status = { ...status, ...next };
@@ -28,6 +31,13 @@ function init(onStatus) {
     set({ state: 'unsupported', message: reason });
     return;
   }
+  startTimer = setTimeout(start, START_DELAY_MS);
+  startTimer.unref();
+}
+
+function start() {
+  if (autoUpdater) return;
+  clearTimeout(startTimer);
   ({ autoUpdater } = require('electron-updater'));
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -51,8 +61,9 @@ function friendlyError(err) {
 }
 
 function check() {
-  if (!autoUpdater) return status;
-  autoUpdater.checkForUpdates().catch((err) => set({ state: 'error', message: friendlyError(err) }));
+  // Asked before the first check has begun (the "Check for updates" button): begin now.
+  if (!autoUpdater && startTimer) start();
+  else if (autoUpdater) autoUpdater.checkForUpdates().catch((err) => set({ state: 'error', message: friendlyError(err) }));
   return status;
 }
 
