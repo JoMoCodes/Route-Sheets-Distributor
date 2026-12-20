@@ -9,11 +9,16 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header><img src="icon.png" alt=""><a href="/">Route Sheet Distributor</a></header>
+<header>
+  <img src="icon.png" alt=""><a href="/">Route Sheet Distributor</a>
+  <nav><a href="/start">Get started</a><a href="mailto:support@deliverytrainer.com">Help</a></nav>
+</header>
 <main>
   <h1>Send every driver their own route sheet, in a few clicks.</h1>
   <p>Route Sheet Distributor is a free Windows app for delivery dispatchers. You give it today's route sheet PDF. It works out which driver each page belongs to, by matching each driver's Transporter ID exactly, and turns each page into a neat email the driver can read on their phone.</p>
-  <p><a class="button" href="https://github.com/JoMoCodes/Route-Sheets-Distributor/releases/latest">Download for Windows</a></p>
+  <p class="cta"><a class="button big" data-download="setup" href="https://github.com/JoMoCodes/Route-Sheets-Distributor/releases/latest">Download for Windows</a>
+    <a class="button secondary big" href="/start">How to get started</a></p>
+  <p class="muted" data-download-info>Free · Windows 10 or 11</p>
 
   <h2>What it does</h2>
   <ul>
@@ -35,5 +40,6 @@
   <a href="/privacy">Privacy policy</a>
   <a href="/terms">Terms of use</a>
 </footer>
+<script src="download.js"></script>
 </body>
 </html>
