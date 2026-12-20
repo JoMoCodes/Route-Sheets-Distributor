@@ -16,6 +16,7 @@ const RELEASE_NOTES = [
       '"Auto find" now reads the day in the Routes file\'s name too, like it does for the PDF. A Routes file named for today is picked first, and one named for another day is skipped.',
       'If you downloaded Routes files for more than one station, it picks the one for the same station as your PDF.',
       'If you downloaded the same file more than once, like "(1)" and "(2)" copies, "Auto find" uses the one with the highest number.',
+      'After "Auto find all", if drivers on today\'s routes have no email address, the app asks if you want to load a new Associate Data file first. You can drop the file in, pick it, or let the app find it, or carry on without one.',
     ],
   },
   {
