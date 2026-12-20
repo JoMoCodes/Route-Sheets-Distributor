@@ -6,6 +6,16 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.9',
+    items: [
+      'New installs now start with a "Set up your email" page. You set up email once, then you can use the app.',
+      'The easy way is "Sign in with Google". The other way is a Gmail App Password. The app checks the password with Gmail before it lets you in.',
+      'If your email was already set up, nothing changes for you. You will not see that page.',
+      'Sign in with Google is still being approved by Google, so it only works for people we have added. A new "Ask to be added" button sends us your Gmail address so we can add you. It is on the "Set up your email" page and in Email settings.',
+      'If you send with an App Password, the app asks one time if you want to switch to Sign in with Google. Click "Keep what I have" to stay as you are.',
+    ],
+  },
+  {
     version: '1.5.8',
     items: [
       'The app now warns you if the Routes file does not go with the route sheet PDF.',
