@@ -477,3 +477,23 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
 .access-row { display: flex; gap: 8px; }
 .access-row .input { flex: 1; }
 .access-sent b { color: var(--green); }
+/* Frosted look (Windows 11): the window background is see-through, so the page lets it show and
+   panels become a thin tinted layer. Pop-ups keep a solid back so they are always easy to read. */
+[data-frosted="on"], [data-frosted="on"] body { background: transparent; }
+[data-frosted="on"][data-theme="dark"] {
+  --bg: transparent; --panel: rgba(255, 255, 255, .055); --panel-2: rgba(255, 255, 255, .07); --panel-3: rgba(255, 255, 255, .12);
+  --border: rgba(255, 255, 255, .11); --muted: #aab4c2; --faint: #808b9a; --solid: #1e232c; --plain: #0e1218; --veil: rgba(0, 0, 0, .35);
+}
+[data-frosted="on"][data-theme="light"] {
+  --bg: transparent; --panel: rgba(255, 255, 255, .68); --panel-2: rgba(255, 255, 255, .55); --panel-3: rgba(20, 30, 45, .08);
+  --border: rgba(20, 30, 45, .13); --muted: #4b5664; --faint: #6f7a89; --solid: #fafbfd; --plain: #f3f5f8; --veil: rgba(20, 30, 45, .2);
+}
+[data-frosted="on"] .sidebar, [data-frosted="on"] .topbar, [data-frosted="on"] .sheet-list, [data-frosted="on"] .detail-head { background: transparent; }
+[data-frosted="on"][data-theme="light"] .nav-item:hover, [data-frosted="on"][data-theme="light"] .ghost:hover { background: rgba(20, 30, 45, .05); }
+[data-frosted="on"] table.data th, [data-frosted="on"] .modal, [data-frosted="on"] .toast, [data-frosted="on"] .drop-overlay > div,
+[data-frosted="on"] .assign select { background: var(--solid); }
+[data-frosted="on"] .send-fly svg { fill: var(--solid); }
+[data-frosted="on"] .sum-table th { background: transparent; }
+[data-frosted="on"] .modal-backdrop, [data-frosted="on"] .drop-overlay { background: var(--veil); }
+/* The full-window "Set up your email" page covers the app, so it keeps a solid back. */
+[data-frosted="on"] .setup { background: var(--plain); }

@@ -627,11 +627,26 @@ test('Output folder: changing it moves the saved runs, and the app keeps using i
 });
 
 // ---------- display (text size, contrast) ----------
-const { normalizeDisplay, zoomFor, stepTextSize } = require('../src/core/display');
+const { normalizeDisplay, zoomFor, stepTextSize, frostedSupported, frostedActive } = require('../src/core/display');
+
+test('Display: the frosted look needs Windows 11 22H2 or newer, and High contrast turns it off', () => {
+  assert.equal(normalizeDisplay({ frosted: true }).frosted, true);
+  assert.equal(normalizeDisplay({ frosted: 'yes' }).frosted, false);
+  assert.equal(frostedSupported('win32', '10.0.22621'), true);
+  assert.equal(frostedSupported('win32', '10.0.26100'), true);
+  assert.equal(frostedSupported('win32', '10.0.22000'), false); // first Windows 11
+  assert.equal(frostedSupported('win32', '10.0.19045'), false); // Windows 10
+  assert.equal(frostedSupported('darwin', '24.0.0'), false);
+  assert.equal(frostedSupported('win32', ''), false);
+  assert.equal(frostedActive({ frosted: true, contrast: 'normal' }, true), true);
+  assert.equal(frostedActive({ frosted: true, contrast: 'high' }, true), false);
+  assert.equal(frostedActive({ frosted: true, contrast: 'normal' }, false), false);
+  assert.equal(frostedActive({ frosted: false, contrast: 'normal' }, true), false);
+});
 
 test('Display: defaults, text size steps stop at the ends, unknown values are ignored', () => {
-  assert.deepEqual(normalizeDisplay({}), { theme: 'dark', textSize: 'normal', contrast: 'normal' });
-  assert.deepEqual(normalizeDisplay({ theme: 'light', textSize: 'huge', contrast: 'high', outputDir: 'x' }), { theme: 'light', textSize: 'normal', contrast: 'high' });
+  assert.deepEqual(normalizeDisplay({}), { theme: 'dark', textSize: 'normal', contrast: 'normal', frosted: false });
+  assert.deepEqual(normalizeDisplay({ theme: 'light', textSize: 'huge', contrast: 'high', outputDir: 'x' }), { theme: 'light', textSize: 'normal', contrast: 'high', frosted: false });
   assert.equal(stepTextSize('normal', 1), 'large');
   assert.equal(stepTextSize('normal', -1), 'normal');
   assert.equal(stepTextSize('largest', 1), 'largest');

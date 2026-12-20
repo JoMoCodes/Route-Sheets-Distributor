@@ -1,5 +1,5 @@
 'use strict';
-// How big and how sharp the app looks. Saved in settings.json as { textSize, contrast, theme }.
+// How big and how sharp the app looks. Saved in settings.json as { textSize, contrast, theme, frosted }.
 
 /** Text sizes, smallest first. `zoom` is the window zoom factor. */
 const TEXT_SIZES = [
@@ -15,6 +15,7 @@ function normalizeDisplay(settings = {}) {
     theme: settings.theme === 'light' ? 'light' : 'dark',
     textSize: TEXT_SIZES.some((s) => s.id === settings.textSize) ? settings.textSize : 'normal',
     contrast: settings.contrast === 'high' ? 'high' : 'normal',
+    frosted: settings.frosted === true,
   };
 }
 
@@ -26,4 +27,17 @@ function stepTextSize(textSize, step) {
   return TEXT_SIZES[Math.min(TEXT_SIZES.length - 1, Math.max(0, i + step))].id;
 }
 
-module.exports = { TEXT_SIZES, normalizeDisplay, zoomFor, stepTextSize };
+/**
+ * The frosted look is Windows 11's "Mica" window background. It needs Windows 11 22H2
+ * (build 22621) or newer; older Windows keeps the plain background.
+ */
+function frostedSupported(platform, release) {
+  if (platform !== 'win32') return false;
+  const build = Number(String(release || '').split('.')[2]);
+  return Number.isFinite(build) && build >= 22621;
+}
+
+/** Whether the frosted look is really showing: asked for, supported, and High contrast is off. */
+const frostedActive = (display, supported) => Boolean(supported && display.frosted && display.contrast !== 'high');
+
+module.exports = { TEXT_SIZES, normalizeDisplay, zoomFor, stepTextSize, frostedSupported, frostedActive };

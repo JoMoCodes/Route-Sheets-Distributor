@@ -11,7 +11,7 @@ const { Service } = require('./core/service');
 const { loadGoogleConfig } = require('./core/googleConfig');
 const { safeFileName } = require('./core/exporter');
 const { notesBetween } = require('./core/releaseNotes');
-const { TEXT_SIZES, normalizeDisplay, zoomFor, stepTextSize } = require('./core/display');
+const { TEXT_SIZES, normalizeDisplay, zoomFor, stepTextSize, frostedSupported, frostedActive } = require('./core/display');
 const launchLog = require('./core/launchLog');
 const updater = require('./updater');
 
@@ -28,7 +28,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: 'Route Sheet Distributor',
-    backgroundColor: settings.theme === 'light' ? '#f4f6f9' : '#0f1319',
+    backgroundColor: plainBackground(settings.theme),
     autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {
@@ -39,6 +39,7 @@ function createWindow() {
     },
   });
   if (!launch.windowMade) launch.windowMade = Date.now();
+  applyWindowLook(display());
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // Links never open inside the app window.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -62,17 +63,37 @@ function createWindow() {
 }
 
 const display = () => normalizeDisplay(store.getSettings());
+const plainBackground = (theme) => (theme === 'light' ? '#f4f6f9' : '#0f1319');
+const canFrost = () => frostedSupported(process.platform, os.release());
+/** What the app window needs to know: the saved choices, plus whether the frosted look can and does show. */
+const displayInfo = (d = display()) => ({ ...d, frostedAvailable: canFrost(), frostedOn: frostedActive(d, canFrost()) });
 
-/** Saves text size / contrast / theme, applies it, and tells the app window. */
+/**
+ * Turns the frosted window background (Windows 11 "Mica") on or off. Turning it on makes the
+ * window background see-through; turning it off puts the plain color back. Windows picks the
+ * dark or light frosted look from the app's dark/light mode.
+ */
+function applyWindowLook(d) {
+  if (!win || win.isDestroyed() || !canFrost()) return;
+  if (frostedActive(d, true)) {
+    win.setBackgroundMaterial('mica');
+  } else {
+    win.setBackgroundMaterial('none');
+    win.setBackgroundColor(plainBackground(d.theme));
+  }
+}
+
+/** Saves text size / contrast / theme / frosted look, applies it, and tells the app window. */
 function setDisplay(patch) {
   const next = normalizeDisplay({ ...display(), ...patch });
   store.setSettings(next);
   nativeTheme.themeSource = next.theme;
   if (win && !win.isDestroyed()) {
+    applyWindowLook(next);
     win.webContents.setZoomFactor(zoomFor(next.textSize));
-    win.webContents.send('display-changed', next);
+    win.webContents.send('display-changed', displayInfo(next));
   }
-  return next;
+  return displayInfo(next);
 }
 
 const tmpDir = () => {
@@ -287,7 +308,7 @@ function registerIpc() {
     return theme;
   });
   handleLight('getTheme', () => store.getSettings().theme || 'dark');
-  handleLight('display', () => ({ ...display(), textSizes: TEXT_SIZES }));
+  handleLight('display', () => ({ ...displayInfo(), textSizes: TEXT_SIZES }));
   handle('setDisplay', (patch) => setDisplay(patch));
   handle('openDataFolder', () => shell.openPath(store.dir));
   handle('openOutputFolder', async () => {
