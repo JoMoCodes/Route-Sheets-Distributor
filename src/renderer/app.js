@@ -382,7 +382,6 @@ function importCards() {
 }
 
 const KIND_NAME = { pdf: 'Route Sheet PDF', routes: 'Routes File', associates: 'Associate Data' };
-const listWords = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} or ${a[a.length - 1]}`);
 let finding = null; // 'all' or the kind being looked for
 
 /** Loads files straight from the Downloads folder (all of them, or one kind) and says what it found. */
@@ -402,18 +401,22 @@ async function findFiles(kind) {
   if (!r || !r.ok) return toast((r && r.error) || 'Could not look in the Downloads folder.', 'error');
   const { imported, already, missing, otherDayPdf } = r.result;
   for (const x of imported) toast(x.message, 'ok', x.warnings || []);
-  // A missing Associate Data file is not a problem when a driver list is already loaded: just say so.
+  // One message for each file that was not found, always with the same reminder of what to do next
+  // and a button that opens the "where to get it" steps for that file.
   const a = S.associatesMeta;
-  const noNewRoster = missing.includes('associates') && a;
-  const gone = missing.filter((k) => k !== 'associates' || !a);
-  if (gone.length) {
-    const fromToday = gone.every((k) => k === 'associates') ? '' : ' from today';
-    toast(`Could not find ${listWords(gone.map((k) => (gone.length > 1 ? KIND_NAME[k] : `the ${KIND_NAME[k]}`)))}${fromToday} in your Downloads folder.`, imported.length ? '' : 'error',
-      [imported.length ? 'Everything else was loaded.' : null, otherDayPdf ? `Skipped "${otherDayPdf}" because its name has another day's date. To use it anyway, click Import….` : null, 'Download it first, then click "Auto find" again.', 'Saved it somewhere else? Click Import… or drag it onto this window.'].filter(Boolean));
+  for (const k of missing) {
+    // No new Associate Data is not a problem when a driver list is already loaded: say so gently.
+    const stillUsing = k === 'associates' && a;
+    const message = stillUsing
+      ? `Could not find a new Associate Data file in your Downloads folder. Still using the one from ${fmtDateTime(a.importedAt)}.`
+      : `Could not find the ${KIND_NAME[k]}${k === 'associates' ? '' : ' from today'} in your Downloads folder.`;
+    toast(message, stillUsing || imported.length ? '' : 'error', [
+      k === 'pdf' && otherDayPdf ? `Skipped "${otherDayPdf}" because its name has another day's date. To use it anyway, click Import….` : null,
+      'Download it first, then click "Auto find" again.',
+      'Saved it somewhere else? Click Import… or drag it onto this window.',
+    ].filter(Boolean), { label: 'Show me where to get it', run: () => showImportHelp(k, KIND_NAME[k]) });
   }
-  if (noNewRoster) {
-    toast(`Could not find a new Associate Data file in your Downloads folder. Still using the one from ${fmtDateTime(a.importedAt)}.`);
-  } else if (!imported.length && !gone.length && already.length) {
+  if (!imported.length && !missing.length && already.length) {
     toast(kind ? `Nothing new in your Downloads folder. The newest ${KIND_NAME[kind]} is already loaded.` : 'Nothing new in your Downloads folder. Your files are already loaded.');
   }
 }
