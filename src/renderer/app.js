@@ -424,9 +424,69 @@ async function findFiles(kind) {
       'Saved it somewhere else? Click Import… or drag it onto this window.',
     ].filter(Boolean), { label: 'Show me where to get it', run: () => showImportHelp(k, KIND_NAME[k]) });
   }
+  // After finding everything: if drivers on today's routes have no email in the driver list, and no
+  // new Associate Data came in just now, ask whether to load a newer one before carrying on.
+  if (!kind && !imported.some((x) => x.kind === 'associates')) showMissingEmails();
   if (!imported.length && !missing.length && already.length) {
     toast(kind ? `Nothing new in your Downloads folder. The newest ${KIND_NAME[kind]} is already loaded.` : 'Nothing new in your Downloads folder. Your files are already loaded.');
   }
+}
+
+/**
+ * Drivers the Routes file puts on a route that has a route sheet, but who can't be emailed: they
+ * are not in the Associate Data, or they are in it with no email address. One entry per driver.
+ */
+function driversWithoutEmail() {
+  const byDriver = new Map();
+  for (const r of S.distribution.routes) {
+    if (!r.sheet) continue;
+    for (const c of r.listed) {
+      if (c.found && c.email) continue;
+      if (!c.transporterId && !c.routesName) continue;
+      const key = c.transporterId || `name:${c.routesName}`;
+      if (!byDriver.has(key)) byDriver.set(key, { name: c.rosterName || c.routesName || c.transporterId, transporterId: c.transporterId, inList: !!c.found, routes: [] });
+      byDriver.get(key).routes.push(r.routeCode);
+    }
+  }
+  return [...byDriver.values()];
+}
+
+/**
+ * Asks whether to load a newer Associate Data file when drivers on today's routes have no email in
+ * the loaded one. `onContinue` runs when the person carries on with the list they have, or when no
+ * driver is affected (so it can sit in front of another step, like emailing everyone). Returns
+ * true when the question was shown.
+ */
+function showMissingEmails(onContinue = () => {}) {
+  const a = S.associatesMeta;
+  const drivers = a ? driversWithoutEmail() : [];
+  if (!drivers.length) { onContinue(); return false; }
+  const load = async (how) => {
+    closeModal();
+    const before = a.importedAt;
+    await how();
+    if (!S.associatesMeta || S.associatesMeta.importedAt === before) return; // nothing new was loaded
+    const left = driversWithoutEmail();
+    if (left.length) toast(`The new Associate Data still has no email for ${plural(left.length, 'driver')}: ${left.map((d) => d.name).join(', ')}.`, 'warn', ['Add the email on the route with "Add email", or send that sheet another way.']);
+    else toast('Every driver on today\'s routes now has an email address.', 'ok');
+    onContinue();
+  };
+  showModal(h('div', { class: 'modal panel missing-emails', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'missingEmailsTitle' },
+    h('h2', { id: 'missingEmailsTitle' }, drivers.length === 1 ? '1 driver has no email address' : `${drivers.length} drivers have no email address`),
+    h('div', { class: 'modal-body' },
+      h('p', { style: 'margin:0' }, `These drivers are on today's routes, but your driver list from ${fmtDateTime(a.importedAt)} has no email for them. A newer Associate Data file may have it.`),
+      h('table', { class: 'data' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Driver'), h('th', {}, 'Route'), h('th', {}, 'What\'s wrong'))),
+        h('tbody', {}, drivers.map((d) => h('tr', {},
+          h('td', {}, d.name, d.transporterId ? h('div', { class: 'mono faint' }, d.transporterId) : null),
+          h('td', {}, d.routes.join(', ')),
+          h('td', {}, d.inList ? 'In your driver list, but with no email' : 'Not in your driver list'))))),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Do you want to load a new Associate Data file first, or carry on without one? If you carry on, these drivers won\'t be emailed until you add an email for them.')),
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn', onclick: () => { closeModal(); onContinue(); } }, 'Continue without'),
+      h('button', { class: 'btn', onclick: () => load(() => doImport('associates')) }, 'Import…'),
+      h('button', { class: 'btn primary', onclick: () => load(() => findFiles('associates')) }, 'Auto find new Associate Data'))));
+  return true;
 }
 
 // Where to download each file. Each step is text or a mix of text and { text, href } links, with an
