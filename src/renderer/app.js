@@ -406,7 +406,8 @@ async function findFiles(kind) {
   if (r && r.state) S = r.state;
   render();
   if (!r || !r.ok) return toast((r && r.error) || 'Could not look in the Downloads folder.', 'error');
-  const { imported, already, missing, otherDayPdf } = r.result;
+  const { imported, already, missing, otherDayPdf, otherDayRoutes } = r.result;
+  const skippedFile = { pdf: otherDayPdf, routes: otherDayRoutes };
   for (const x of imported) toast(x.message, 'ok', x.warnings || []);
   // One message for each file that was not found, always with the same reminder of what to do next
   // and a button that opens the "where to get it" steps for that file.
@@ -418,7 +419,7 @@ async function findFiles(kind) {
       ? `Could not find a new Associate Data file in your Downloads folder. Still using the one from ${fmtDateTime(a.importedAt)}.`
       : `Could not find the ${KIND_NAME[k]}${k === 'associates' ? '' : ' from today'} in your Downloads folder.`;
     toast(message, stillUsing || imported.length ? '' : 'error', [
-      k === 'pdf' && otherDayPdf ? `Skipped "${otherDayPdf}" because its name has another day's date. To use it anyway, click Import….` : null,
+      skippedFile[k] ? `Skipped "${skippedFile[k]}" because its name has another day's date. To use it anyway, click Import….` : null,
       'Download it first, then click "Auto find" again.',
       'Saved it somewhere else? Click Import… or drag it onto this window.',
     ].filter(Boolean), { label: 'Show me where to get it', run: () => showImportHelp(k, KIND_NAME[k]) });

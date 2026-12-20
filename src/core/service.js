@@ -329,6 +329,7 @@ class Service {
    * Only files saved today are used for the PDF and the Routes file, so yesterday's never slip in.
    * The one exception is a PDF with today's date in its name: it is tried first, and still counts
    * when it was downloaded a day or two early. A PDF named with another day's date is skipped.
+   * The Routes file follows the same rules with the date in its own name.
    * Associate Data is taken when it was saved today, or at any age when none is loaded yet.
    * A file is left alone when the one already loaded was imported after it was saved.
    *
@@ -339,7 +340,7 @@ class Service {
    *
    * @param {string} dir
    * @param {{kinds?: string[], now?: Date}} [options]
-   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[], otherDayPdf:?string}>}
+   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[], otherDayPdf:?string, otherDayRoutes:?string}>}
    */
   async importFromFolder(dir, { kinds: only, now = new Date() } = {}) {
     const kinds = ['pdf', 'routes', 'associates'].filter((k) => !only || only.includes(k));
@@ -404,10 +405,28 @@ class Service {
       .sort((a, b) => a.rank - b.rank || b.f.time - a.f.time)
       .map((x) => x.f);
 
+    // The Routes file works the same way: Cortex names it like "Routes_DHO8_2026-12-20_12_55 (CST).xlsx".
+    // One named for today goes first, one named for another day is skipped, and among equals the one
+    // for the PDF's station wins. Worked out after the PDF step, so the PDF just loaded counts.
+    const isoToday = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    let otherDayRoutes = null;
+    const routesFiles = () => {
+      const station = this.run.pdf && this.run.station ? String(this.run.station).toUpperCase() : null;
+      const list = files.filter((f) => f.ext !== '.pdf').map((f) => {
+        const info = routesFileNameInfo(f.name);
+        return { f, rank: !info ? 1 : info.date === isoToday ? 0 : 2, sameStation: !!(info && station && info.station === station) };
+      });
+      otherDayRoutes = list.find((x) => x.rank === 2 && x.f.time >= dayStart) || null;
+      return list
+        .filter((x) => x.rank < 2 && (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
+        .sort((a, b) => a.rank - b.rank || b.sameStation - a.sameStation || b.f.time - a.f.time)
+        .map((x) => x.f);
+    };
+
     for (const kind of kinds) {
-      for (const f of kind === 'pdf' ? pdfs : files) {
+      for (const f of kind === 'pdf' ? pdfs : kind === 'routes' ? routesFiles() : files) {
         if (found[kind]) break;
-        if (kind !== 'pdf' && f.time < since[kind]) break;
+        if (kind === 'associates' && f.time < since[kind]) break;
         if (kind === 'pdf' ? f.ext !== '.pdf' : f.ext === '.pdf') continue;
         if (kind === 'associates' && f.ext !== '.csv') continue;
         if (f.used || tried[f.ext] >= AUTO_FIND_MAX_TRIES) continue;
@@ -428,6 +447,7 @@ class Service {
       already: kinds.filter((k) => found[k] && found[k].already),
       missing: kinds.filter((k) => !found[k]),
       otherDayPdf: kinds.includes('pdf') && !found.pdf && otherDay ? otherDay.f.name : null,
+      otherDayRoutes: kinds.includes('routes') && !found.routes && otherDayRoutes ? otherDayRoutes.f.name : null,
     };
   }
 

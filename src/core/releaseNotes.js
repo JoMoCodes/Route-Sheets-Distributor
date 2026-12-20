@@ -13,6 +13,8 @@ const RELEASE_NOTES = [
       'If they are different, a red box on the Distribute page tells you which day and station each file is for.',
       'The same warning shows on the pad check before you email everyone, so sheets do not go to the wrong drivers.',
       'To fix it, click "Auto find" or "Replace…" in the red box and load the right Routes file.',
+      '"Auto find" now reads the day in the Routes file\'s name too, like it does for the PDF. A Routes file named for today is picked first, and one named for another day is skipped.',
+      'If you downloaded Routes files for more than one station, it picks the one for the same station as your PDF.',
     ],
   },
   {
