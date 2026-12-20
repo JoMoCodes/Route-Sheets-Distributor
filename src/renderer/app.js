@@ -22,7 +22,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---------- state ----------
 let S = null;
-const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
+const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', frosted: false, frostedAvailable: false, frostedOn: false, textSizes: [] } };
 
 const STATE_INFO = {
   ready: { label: 'Ready to send', tone: 'green' },
@@ -1401,10 +1401,15 @@ function viewHelp() {
       choice('Text size', d.textSize, d.textSizes.map((t) => [t.id, t.label]), 'textSize'),
       choice('Colors', d.theme, [['dark', 'Dark'], ['light', 'Light']], 'theme'),
       choice('Contrast', d.contrast, [['normal', 'Normal'], ['high', 'High contrast']], 'contrast'),
+      h('div', { class: 'display-row' },
+        h('div', { class: 'field-label' }, 'Look'),
+        h('div', { class: 'segmented', role: 'group', 'aria-label': 'Look' }, [[false, 'Plain'], [true, 'Frosted']].map(([on, text]) =>
+          h('button', { class: `btn ${d.frosted === on ? 'primary' : ''}`, 'aria-pressed': String(d.frosted === on), onclick: () => setFrosted(on) }, text)))),
       helpList([
         ['Changes happen right away, and the app remembers them.'],
         [{ b: 'High contrast' }, ' makes gray text and borders darker (or brighter in Dark), so they\'re easier to read.'],
         [{ b: 'Light' }, ' colors are often easier to read in a bright room.'],
+        [{ b: 'Frosted' }, ' lets your desktop\'s colors show softly through the window. It works in Dark and Light, and needs Windows 11. The ', { b: 'Change Appearance' }, ' button at the bottom-left does the same thing.'],
         ['Shortcut: hold ', { b: 'Ctrl' }, ' and press ', { b: '+' }, ' to make everything bigger, or ', { b: '−' }, ' to make it smaller. ', { b: 'Ctrl' }, ' and ', { b: '0' }, ' goes back to normal.'],
         ['You can also hold ', { b: 'Ctrl' }, ' and roll the mouse wheel.'],
         ['The ', { b: 'A−' }, ' and ', { b: 'A+' }, ' buttons at the bottom-left work on every page.'],
@@ -1631,6 +1636,9 @@ function applyDisplay(d) {
   ui.display = { ...ui.display, ...d };
   document.documentElement.dataset.theme = ui.display.theme;
   document.documentElement.dataset.contrast = ui.display.contrast;
+  document.documentElement.dataset.frosted = ui.display.frostedOn ? 'on' : 'off';
+  $('appearanceToggle').setAttribute('aria-pressed', String(ui.display.frosted));
+  $('appearanceToggle').title = ui.display.frosted ? 'The frosted look is on. Click for the plain look.' : 'Click for the frosted look, where your desktop\'s colors show softly through the window.';
   $('themeToggle').textContent = ui.display.theme === 'dark' ? '☀  Light mode' : '☾  Dark mode';
   renderTextSizeBox();
 }
@@ -1641,6 +1649,16 @@ async function setDisplay(patch) {
   const r = await api.setDisplay(patch);
   if (r.ok) applyDisplay(r.result);
   if (S && ui.view === 'help') render();
+}
+
+/** Turns the frosted look on or off, and says so (or says why it can't show on this computer). */
+async function setFrosted(on) {
+  await setDisplay({ frosted: on });
+  const d = ui.display;
+  if (!on) toast('Plain look is on.');
+  else if (!d.frostedAvailable) toast('The frosted look needs Windows 11. This computer keeps the plain look.', 'warn');
+  else if (!d.frostedOn) toast('The frosted look stays off while High contrast is on. Turn off High contrast on the How to use page to see it.', 'warn');
+  else toast('Frosted look is on. Your desktop\'s colors now show softly through the window.', 'ok');
 }
 
 const textSizeIndex = () => Math.max(0, ui.display.textSizes.findIndex((t) => t.id === ui.display.textSize));
@@ -1661,6 +1679,7 @@ function renderTextSizeBox() {
 }
 
 $('themeToggle').addEventListener('click', () => setDisplay({ theme: ui.display.theme === 'dark' ? 'light' : 'dark' }));
+$('appearanceToggle').addEventListener('click', () => setFrosted(!ui.display.frosted));
 $('dataFolder').addEventListener('click', () => api.openDataFolder());
 
 let dragDepth = 0;

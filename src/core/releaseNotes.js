@@ -6,6 +6,18 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.10',
+    items: [
+      'New "Change Appearance" button at the bottom left, under Light mode. Click it for a frosted look, where your desktop\'s colors show softly through the window.',
+      'Click it again to go back to the plain look. The app remembers your choice.',
+      'The frosted look works in Dark mode and Light mode. Switching between them keeps it on.',
+      'It needs Windows 11. On Windows 10 the app keeps the plain look and tells you why.',
+      'The frosted look turns plain while another window is in front. That is how Windows does it.',
+      'If High contrast is on, the app stays plain so the text is as easy to read as possible.',
+      'You can also pick Plain or Frosted on the How to use page, under "Make the app easier to see".',
+    ],
+  },
+  {
     version: '1.5.8',
     items: [
       'The app now warns you if the Routes file does not go with the route sheet PDF.',
