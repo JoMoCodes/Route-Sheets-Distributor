@@ -57,6 +57,44 @@ const AUTO_FIND_MAX_TRIES = 8;
 // A PDF named with today's date may have been downloaded up to two days early.
 const AUTO_FIND_EARLY_MS = 2 * 24 * 3600 * 1000;
 
+/**
+ * Cortex names the Routes export like "Routes_DHO8_2026-12-20_12_55 (CST).xlsx": station, date,
+ * then the time it was downloaded. Returns the station and date, or null for any other name.
+ */
+function routesFileNameInfo(fileName) {
+  const m = /^Routes_([A-Za-z0-9]+)_(\d{4}-\d{2}-\d{2})(?!\d)/i.exec(String(fileName || ''));
+  return m ? { station: m[1].toUpperCase(), date: m[2] } : null;
+}
+
+const prettyDay = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+};
+
+/**
+ * Compares the station and date in the Routes file's name with the ones printed on the route
+ * sheet PDF. Route codes repeat from day to day, so yesterday's Routes file would otherwise match
+ * today's PDF and send sheets to yesterday's drivers. Returns null when they agree, or when
+ * either file is missing or the Routes file's name doesn't follow Cortex's pattern.
+ */
+function routesMismatch(run) {
+  const info = run.routesFile && routesFileNameInfo(run.routesFile.fileName);
+  if (!info || !run.pdf || !run.station || !run.date) return null;
+  const station = info.station !== String(run.station).toUpperCase();
+  const date = info.date !== run.date;
+  if (!station && !date) return null;
+  const what = station && date ? 'a different station and day' : station ? 'a different station' : 'a different day';
+  return {
+    station,
+    date,
+    routesFile: `${info.station} on ${prettyDay(info.date)}`,
+    pdf: `${String(run.station).toUpperCase()} on ${prettyDay(run.date)}`,
+    message: `The Routes file is for ${what} than the route sheet PDF.`,
+    detail: `The Routes file is for ${info.station} on ${prettyDay(info.date)}. The route sheets are for ${String(run.station).toUpperCase()} on ${prettyDay(run.date)}. `
+      + 'Route sheets could go to the wrong drivers. Load the Routes file that goes with this PDF.',
+  };
+}
+
 /** Guesses what kind of file this is from its extension and headers. */
 async function detectKind(filePath, buffer) {
   const ext = path.extname(filePath).toLowerCase();
@@ -201,6 +239,7 @@ class Service {
         cycle: this.run.cycle,
         pdf: this.run.pdf,
         routesFile: this.run.routesFile,
+        routesMismatch: routesMismatch(this.run),
         sheetCount: this.run.sheets.length,
         checkFailures: this.run.sheets.filter((s) => !s.check.ok).map((s) => s.routeCode),
         sent: this.run.sent,
@@ -290,6 +329,7 @@ class Service {
    * Only files saved today are used for the PDF and the Routes file, so yesterday's never slip in.
    * The one exception is a PDF with today's date in its name: it is tried first, and still counts
    * when it was downloaded a day or two early. A PDF named with another day's date is skipped.
+   * The Routes file follows the same rules with the date in its own name.
    * Associate Data is taken when it was saved today, or at any age when none is loaded yet.
    * A file is left alone when the one already loaded was imported after it was saved.
    *
@@ -300,7 +340,7 @@ class Service {
    *
    * @param {string} dir
    * @param {{kinds?: string[], now?: Date}} [options]
-   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[], otherDayPdf:?string}>}
+   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[], otherDayPdf:?string, otherDayRoutes:?string}>}
    */
   async importFromFolder(dir, { kinds: only, now = new Date() } = {}) {
     const kinds = ['pdf', 'routes', 'associates'].filter((k) => !only || only.includes(k));
@@ -324,7 +364,17 @@ class Service {
         files.push({ full, name, ext, time: Math.max(st.mtimeMs, st.birthtimeMs || 0) });
       } catch { /* vanished or unreadable: skip it */ }
     }
-    files.sort((a, b) => b.time - a.time);
+    // Downloading the same file again adds " (1)", " (2)"… to its name. Among such copies the highest
+    // number is the latest, so it goes first; everything else is ordered by when it was downloaded.
+    const groupTime = new Map();
+    for (const f of files) {
+      const m = /^(.*?)(?: \((\d+)\))?(\.[^.]+)$/.exec(f.name);
+      f.copy = m[2] ? Number(m[2]) : 0;
+      f.group = `${m[1]}${m[3]}`.toLowerCase();
+      groupTime.set(f.group, Math.max(groupTime.get(f.group) || 0, f.time));
+    }
+    const newestFirst = (a, b) => groupTime.get(b.group) - groupTime.get(a.group) || a.group.localeCompare(b.group) || b.copy - a.copy || b.time - a.time;
+    files.sort(newestFirst);
 
     const associates = this.store.getAssociates();
     const loadedAt = {
@@ -362,13 +412,31 @@ class Service {
     const otherDay = ranked.find((x) => x.rank === 2 && x.f.time >= dayStart);
     const pdfs = ranked
       .filter((x) => x.rank < 2 && (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
-      .sort((a, b) => a.rank - b.rank || b.f.time - a.f.time)
+      .sort((a, b) => a.rank - b.rank || newestFirst(a.f, b.f))
       .map((x) => x.f);
 
+    // The Routes file works the same way: Cortex names it like "Routes_DHO8_2026-12-20_12_55 (CST).xlsx".
+    // One named for today goes first, one named for another day is skipped, and among equals the one
+    // for the PDF's station wins. Worked out after the PDF step, so the PDF just loaded counts.
+    const isoToday = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    let otherDayRoutes = null;
+    const routesFiles = () => {
+      const station = this.run.pdf && this.run.station ? String(this.run.station).toUpperCase() : null;
+      const list = files.filter((f) => f.ext !== '.pdf').map((f) => {
+        const info = routesFileNameInfo(f.name);
+        return { f, rank: !info ? 1 : info.date === isoToday ? 0 : 2, sameStation: !!(info && station && info.station === station) };
+      });
+      otherDayRoutes = list.find((x) => x.rank === 2 && x.f.time >= dayStart) || null;
+      return list
+        .filter((x) => x.rank < 2 && (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
+        .sort((a, b) => a.rank - b.rank || b.sameStation - a.sameStation || newestFirst(a.f, b.f))
+        .map((x) => x.f);
+    };
+
     for (const kind of kinds) {
-      for (const f of kind === 'pdf' ? pdfs : files) {
+      for (const f of kind === 'pdf' ? pdfs : kind === 'routes' ? routesFiles() : files) {
         if (found[kind]) break;
-        if (kind !== 'pdf' && f.time < since[kind]) break;
+        if (kind === 'associates' && f.time < since[kind]) continue;
         if (kind === 'pdf' ? f.ext !== '.pdf' : f.ext === '.pdf') continue;
         if (kind === 'associates' && f.ext !== '.csv') continue;
         if (f.used || tried[f.ext] >= AUTO_FIND_MAX_TRIES) continue;
@@ -389,6 +457,7 @@ class Service {
       already: kinds.filter((k) => found[k] && found[k].already),
       missing: kinds.filter((k) => !found[k]),
       otherDayPdf: kinds.includes('pdf') && !found.pdf && otherDay ? otherDay.f.name : null,
+      otherDayRoutes: kinds.includes('routes') && !found.routes && otherDayRoutes ? otherDayRoutes.f.name : null,
     };
   }
 
@@ -773,6 +842,7 @@ class Service {
       alreadySent: ready.filter((r) => this.run.sent[r.routeCode]).length,
       cantSend: ready.filter((r) => !this.run.sent[r.routeCode] && this.sendProblem(r)).length,
       fromAddress: this.emailConfig().fromAddress,
+      routesMismatch: routesMismatch(this.run),
     };
   }
 
@@ -1042,4 +1112,4 @@ function renderSummaryCsv(dist) {
   return lines.join('\r\n');
 }
 
-module.exports = { Service, runIdFor, runLabel, detectKind, renderSummaryHtml, summarizeRun, addMonth, STATE_LABEL, DRAFT_ID };
+module.exports = { Service, runIdFor, runLabel, detectKind, routesFileNameInfo, routesMismatch, renderSummaryHtml, summarizeRun, addMonth, STATE_LABEL, DRAFT_ID };

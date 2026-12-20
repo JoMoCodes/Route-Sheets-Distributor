@@ -12,7 +12,7 @@ const { distribute } = require('../src/core/matcher');
 const { buildEml, extractPages } = require('../src/core/exporter');
 const { renderEmailHtml } = require('../src/core/emailRender');
 const { Store } = require('../src/core/store');
-const { Service, detectKind } = require('../src/core/service');
+const { Service, detectKind, routesFileNameInfo } = require('../src/core/service');
 const { ASSOCIATES_CSV, ROUTES_CSV, SHEETS, buildRouteSheetPdf } = require('./fixtures');
 
 let pdfBuffer;
@@ -855,12 +855,13 @@ test('Service: finds today\'s files in the Downloads folder by what is inside th
     assert.deepEqual(r.missing, ['pdf', 'routes', 'associates']);
 
     // The real files, with the kind of names browsers and Cortex give them.
+    const routesName = `Routes_XYZ1_${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_10_15 (PDT).csv`;
     fs.writeFileSync(path.join(dl, 'Scan 0042 (1).pdf'), pdfBuffer);
-    fs.writeFileSync(path.join(dl, 'Routes_XYZ1_2026-09-24_10_15 (PDT).csv'), ROUTES_CSV);
+    fs.writeFileSync(path.join(dl, routesName), ROUTES_CSV);
     fs.writeFileSync(path.join(dl, 'AssociateData (3).csv'), ASSOCIATES_CSV);
     r = await sv.importFromFolder(dl, { now: new Date(Date.now() + 1000) });
     assert.deepEqual(r.imported.map((x) => [x.kind, x.fileName]), [
-      ['pdf', 'Scan 0042 (1).pdf'], ['routes', 'Routes_XYZ1_2026-09-24_10_15 (PDT).csv'], ['associates', 'AssociateData (3).csv']]);
+      ['pdf', 'Scan 0042 (1).pdf'], ['routes', routesName], ['associates', 'AssociateData (3).csv']]);
     assert.deepEqual(r.missing, []);
     assert.equal(sv.run.id, 'XYZ1_2026-09-24_CYCLE1');
     assert.equal(sv.run.routes.length, 7);
@@ -936,6 +937,124 @@ test('Service: finding files never uses yesterday\'s PDF or Routes file', async 
     assert.deepEqual(roster.imported.map((x) => x.fileName), ['AssociateData (1).csv']);
     const again = await sv.importFromFolder(dl, { kinds: ['associates'], now: tomorrow });
     assert.deepEqual([again.imported, again.already], [[], ['associates']]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Service: warns when the Routes file is for another day or station than the PDF', async () => {
+  assert.deepEqual(routesFileNameInfo('Routes_DHO8_2026-12-20_12_55 (CST).xlsx'), { station: 'DHO8', date: '2026-12-20' });
+  assert.deepEqual(routesFileNameInfo('routes_dho8_2026-12-20_12_55 (CST) (1).csv'), { station: 'DHO8', date: '2026-12-20' });
+  assert.equal(routesFileNameInfo('Routes.csv'), null);
+  assert.equal(routesFileNameInfo('My Routes_DHO8_2026-12-20.xlsx'), null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const put = (name, data) => { const f = path.join(dir, name); fs.writeFileSync(f, data); return f; };
+    const sv = new Service(new Store(path.join(dir, 'data')));
+    // Only one of the two files: nothing to compare yet.
+    await sv.importFile(put('Routes_XYZ1_2026-09-23_09_41 (PDT).csv', ROUTES_CSV));
+    assert.equal(sv.state().run.routesMismatch, null);
+    // The PDF is for XYZ1 on Sep 24, the Routes file says Sep 23.
+    await sv.importFile(put('sheets.pdf', pdfBuffer));
+    let mm = sv.state().run.routesMismatch;
+    assert.deepEqual([mm.station, mm.date], [false, true]);
+    assert.match(mm.message, /a different day/);
+    assert.match(mm.detail, /XYZ1 on Wed, Sep 23, 2026.*XYZ1 on Thu, Sep 24, 2026/);
+    assert.equal(sv.sendPlan().routesMismatch.date, true, 'the check before emailing carries the warning too');
+    // Another station on the right day.
+    await sv.importFile(put('Routes_ABC2_2026-09-24_09_41 (PDT).csv', ROUTES_CSV));
+    mm = sv.state().run.routesMismatch;
+    assert.deepEqual([mm.station, mm.date], [true, false]);
+    // The right file clears it, and so does a name that says nothing.
+    await sv.importFile(put('Routes_XYZ1_2026-09-24_09_41 (PDT).csv', ROUTES_CSV));
+    assert.equal(sv.state().run.routesMismatch, null);
+    assert.equal(sv.sendPlan().routesMismatch, null);
+    await sv.importFile(put('Routes.csv', ROUTES_CSV));
+    assert.equal(sv.state().run.routesMismatch, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Service: Auto find uses the day and station in the Routes file\'s name', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const dl = path.join(dir, 'Downloads');
+    fs.mkdirSync(dl);
+    const now = new Date();
+    const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const today = iso(now);
+    const put = (name, data = ROUTES_CSV) => fs.writeFileSync(path.join(dl, name), data);
+    const wait = () => new Promise((r) => setTimeout(r, 15));
+
+    // Only a Routes file named for another day: skipped, and named in the result.
+    put('Routes_XYZ1_2020-01-02_09_41 (PDT).csv');
+    let sv = new Service(new Store(path.join(dir, 'data1')));
+    let r = await sv.importFromFolder(dl, { kinds: ['routes'] });
+    assert.deepEqual([r.imported, r.missing], [[], ['routes']]);
+    assert.equal(r.otherDayRoutes, 'Routes_XYZ1_2020-01-02_09_41 (PDT).csv');
+
+    // Named for today beats a newer download with a plain name.
+    put(`Routes_ABC2_${today}_09_41 (PDT).csv`);
+    await wait();
+    put('Routes.csv');
+    r = await sv.importFromFolder(dl, { kinds: ['routes'] });
+    assert.deepEqual(r.imported.map((x) => x.fileName), [`Routes_ABC2_${today}_09_41 (PDT).csv`]);
+    assert.equal(r.otherDayRoutes, null);
+
+    // Two stations named for today: the PDF's station (XYZ1) wins, even though the other is newer.
+    put(`Routes_XYZ1_${today}_09_41 (PDT).csv`);
+    await wait();
+    put(`Routes_ABC2_${today}_09_45 (PDT).csv`);
+    put('sheets.pdf', pdfBuffer);
+    sv = new Service(new Store(path.join(dir, 'data2')));
+    r = await sv.importFromFolder(dl, { now: new Date(Date.now() + 1000) });
+    assert.equal(r.imported.find((x) => x.kind === 'routes').fileName, `Routes_XYZ1_${today}_09_41 (PDT).csv`);
+
+    // A Routes file named for a day still counts when it was downloaded the evening before.
+    const tomorrow = new Date(now.getTime() + 24 * 3600 * 1000);
+    fs.rmSync(dl, { recursive: true });
+    fs.mkdirSync(dl);
+    put(`Routes_XYZ1_${iso(tomorrow)}_20_05 (PDT).csv`);
+    sv = new Service(new Store(path.join(dir, 'data3')));
+    r = await sv.importFromFolder(dl, { kinds: ['routes'], now: tomorrow });
+    assert.deepEqual(r.imported.map((x) => x.fileName), [`Routes_XYZ1_${iso(tomorrow)}_20_05 (PDT).csv`]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Service: Auto find uses the copy with the highest number in brackets', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const dl = path.join(dir, 'Downloads');
+    fs.mkdirSync(dl);
+    const put = (name, data, minsAgo = 0) => {
+      const f = path.join(dl, name);
+      fs.writeFileSync(f, data);
+      return f;
+    };
+    const wait = () => new Promise((r) => setTimeout(r, 15));
+    // The numbered copies are written first, so going by time alone would pick the plain names.
+    put('Routes_XYZ1 (CST) (10).csv', ROUTES_CSV);
+    put('Routes_XYZ1 (CST) (2).csv', ROUTES_CSV);
+    put('sheets (2).pdf', pdfBuffer);
+    put('sheets (1).pdf', pdfBuffer);
+    put('AssociateData (1).csv', ASSOCIATES_CSV);
+    await wait();
+    put('Routes_XYZ1 (CST).csv', ROUTES_CSV);
+    put('sheets.pdf', pdfBuffer);
+    put('AssociateData.csv', ASSOCIATES_CSV);
+    const sv = new Service(new Store(path.join(dir, 'data')));
+    const r = await sv.importFromFolder(dl, { now: new Date(Date.now() + 1000) });
+    assert.deepEqual(r.imported.map((x) => x.fileName), ['sheets (2).pdf', 'Routes_XYZ1 (CST) (10).csv', 'AssociateData (1).csv']);
+
+    // A different file downloaded later still wins over older numbered copies.
+    await wait();
+    put('new sheets.pdf', pdfBuffer);
+    const next = await sv.importFromFolder(dl, { kinds: ['pdf'], now: new Date(Date.now() + 1000) });
+    assert.deepEqual(next.imported.map((x) => x.fileName), ['new sheets.pdf']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

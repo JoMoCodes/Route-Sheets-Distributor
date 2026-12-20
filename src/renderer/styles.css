@@ -187,6 +187,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .callout { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-2); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .callout.ok { border-color: color-mix(in srgb, var(--green) 45%, var(--border)); background: var(--green-bg); }
 .callout.warn { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); background: var(--amber-bg); }
+.callout.bad { border-color: color-mix(in srgb, var(--red) 55%, var(--border)); background: var(--red-bg, color-mix(in srgb, var(--red) 12%, var(--panel))); }
 .search { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); min-width: 260px; }
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
@@ -233,6 +234,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .modal { width: min(520px, 100%); max-height: calc(100vh - 48px); padding: 22px 24px; display: flex; flex-direction: column; gap: 14px; box-shadow: var(--shadow); }
 .modal-body { overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .help-modal { width: min(640px, 100%); }
+.missing-emails { width: min(660px, 100%); }
+.drop-here { border: 2px dashed var(--border); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); }
 .help-modal a { color: var(--accent); }
 .help-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 14px; }
 .help-shot { display: block; max-width: 100%; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; }

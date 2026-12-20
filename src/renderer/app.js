@@ -453,6 +453,7 @@ function showPadCheck(plan, send) {
       ? 'Every driver in a wave sees the same pad on their email. Type the pad for each wave here.'
       : 'Every driver in a wave sees the same pad on their email. Make sure each wave has the pad you meant.';
     const lines = [
+      plan.routesMismatch ? h('span', {}, h('b', {}, `${plan.routesMismatch.message} `), plan.routesMismatch.detail) : null,
       missing.length === pads.length && pads.length ? 'No pads typed yet. Type a pad for each wave to send.'
         : missing.length ? `${plural(missing.length, 'wave')} still ${missing.length === 1 ? 'needs' : 'need'} a pad.` : null,
       noWave ? `${plural(noWave, 'route sheet')} with no wave time will go out with no pad.` : null,
@@ -528,6 +529,12 @@ function viewDistribute() {
       h('p', { class: 'faint' }, 'Already downloaded them today? Click "Auto find all" above. You can also drag all the files onto this window at once.'),
       h('p', {}, 'New here? ', h('button', { class: 'link', onclick: () => go('help') }, 'Read How to use'), ' for step-by-step help.')));
     return root;
+  }
+
+  const mm = S.run.routesMismatch;
+  if (mm) {
+    root.append(h('div', { class: 'callout bad section', role: 'alert' }, h('div', {}, h('b', {}, `${mm.message} `), mm.detail),
+      h('div', { class: 'toolbar', style: 'flex:none' }, h('button', { class: 'btn', disabled: !!finding, onclick: () => findFiles('routes') }, 'Auto find'), h('button', { class: 'btn', onclick: () => doImport('routes') }, 'Replace…'))));
   }
 
   root.append(h('div', { class: 'grid stats' },
@@ -684,17 +691,25 @@ function importCards() {
 const KIND_NAME = { pdf: 'Route Sheet PDF', routes: 'Routes File', associates: 'Associate Data' };
 let finding = null; // 'all' or the kind being looked for
 
-/** Loads files straight from the Downloads folder (all of them, or one kind) and says what it found. */
-/** Loads today's files from Downloads, then carries on to the pads and the emails if anything is ready. */
+/**
+ * Loads today's files from Downloads, then carries on to the pads and the emails if anything is
+ * ready. If drivers on the routes have no email, the question about a newer Associate Data file
+ * comes first, and the pads and emails follow once it is answered.
+ */
 async function findAndEmailAll() {
   if (finding || ui.sending) return;
-  await findFiles(null, 'send');
-  if (S.email.unsent) return emailAll();
-  toast('No route sheets are ready to email yet. Check the messages above, then click "Email all" when they are.', 'warn');
+  const found = await findFiles(null, 'send');
+  const next = () => {
+    if (S.email.unsent) return emailAll();
+    toast('No route sheets are ready to email yet. Check the messages above, then click "Email all" when they are.', 'warn');
+  };
+  if (found && !found.imported.some((x) => x.kind === 'associates')) showMissingEmails(next);
+  else next();
 }
 
+/** Loads files straight from the Downloads folder (all of them, or one kind) and says what it found. */
 async function findFiles(kind, label) {
-  if (finding) return;
+  if (finding) return null;
   finding = label || kind || 'all';
   render();
   let r;
@@ -706,8 +721,9 @@ async function findFiles(kind, label) {
   finding = null;
   if (r && r.state) S = r.state;
   render();
-  if (!r || !r.ok) return toast((r && r.error) || 'Could not look in the Downloads folder.', 'error');
-  const { imported, already, missing, otherDayPdf } = r.result;
+  if (!r || !r.ok) { toast((r && r.error) || 'Could not look in the Downloads folder.', 'error'); return null; }
+  const { imported, already, missing, otherDayPdf, otherDayRoutes } = r.result;
+  const skippedFile = { pdf: otherDayPdf, routes: otherDayRoutes };
   for (const x of imported) toast(x.message, 'ok', x.warnings || []);
   // One message for each file that was not found, always with the same reminder of what to do next
   // and a button that opens the "where to get it" steps for that file.
@@ -719,14 +735,91 @@ async function findFiles(kind, label) {
       ? `Could not find a new Associate Data file in your Downloads folder. Still using the one from ${fmtDateTime(a.importedAt)}.`
       : `Could not find the ${KIND_NAME[k]}${k === 'associates' ? '' : ' from today'} in your Downloads folder.`;
     toast(message, stillUsing || imported.length ? '' : 'error', [
-      k === 'pdf' && otherDayPdf ? `Skipped "${otherDayPdf}" because its name has another day's date. To use it anyway, click Import….` : null,
+      skippedFile[k] ? `Skipped "${skippedFile[k]}" because its name has another day's date. To use it anyway, click Import….` : null,
       'Download it first, then click "Auto find" again.',
       'Saved it somewhere else? Click Import… or drag it onto this window.',
     ].filter(Boolean), { label: 'Show me where to get it', run: () => showImportHelp(k, KIND_NAME[k]) });
   }
+  // After finding everything: if drivers on today's routes have no email in the driver list, and no
+  // new Associate Data came in just now, ask whether to load a newer one before carrying on.
+  // ("Auto find and email all" asks the same question itself, so the emails can follow the answer.)
+  if (!kind && !label && !imported.some((x) => x.kind === 'associates')) showMissingEmails();
   if (!imported.length && !missing.length && already.length) {
     toast(kind ? `Nothing new in your Downloads folder. The newest ${KIND_NAME[kind]} is already loaded.` : 'Nothing new in your Downloads folder. Your files are already loaded.');
   }
+  return r.result;
+}
+
+/**
+ * Drivers the Routes file puts on a route that has a route sheet, but who can't be emailed: they
+ * are not in the Associate Data, or they are in it with no email address. One entry per driver.
+ */
+let afterDropInModal = null; // set while a question that waits for a dropped file is open
+
+function driversWithoutEmail() {
+  const byDriver = new Map();
+  for (const r of S.distribution.routes) {
+    if (!r.sheet) continue;
+    for (const c of r.listed) {
+      if (c.found && c.email) continue;
+      if (!c.transporterId && !c.routesName) continue;
+      const key = c.transporterId || `name:${c.routesName}`;
+      if (!byDriver.has(key)) byDriver.set(key, { name: c.rosterName || c.routesName || c.transporterId, transporterId: c.transporterId, inList: !!c.found, routes: [] });
+      byDriver.get(key).routes.push(r.routeCode);
+    }
+  }
+  return [...byDriver.values()];
+}
+
+/**
+ * Asks whether to load a newer Associate Data file when drivers on today's routes have no email in
+ * the loaded one. `onContinue` runs when the person carries on with the list they have, or when no
+ * driver is affected (so it can sit in front of another step, like emailing everyone). Returns
+ * true when the question was shown.
+ */
+function showMissingEmails(onContinue = () => {}) {
+  const a = S.associatesMeta;
+  const drivers = a ? driversWithoutEmail() : [];
+  if (!drivers.length) { onContinue(); return false; }
+  // The question stays open until a new driver list is really loaded, so nobody loses their place.
+  const before = a.importedAt;
+  const loaded = () => {
+    if (!document.querySelector('.missing-emails')) { afterDropInModal = null; return; } // the question was closed some other way
+    if (!S.associatesMeta || S.associatesMeta.importedAt === before) return; // nothing new was loaded
+    afterDropInModal = null;
+    closeModal();
+    const left = driversWithoutEmail();
+    if (left.length) toast(`The new Associate Data still has no email for ${plural(left.length, 'driver')}: ${left.map((d) => d.name).join(', ')}.`, 'warn', ['Add the email on the route with "Add email", or send that sheet another way.']);
+    else toast('Every driver on today\'s routes now has an email address.', 'ok');
+    onContinue();
+  };
+  // Messages in the corner sit behind this question, so a miss is also said right here.
+  const note = h('div', { class: 'callout warn', hidden: true });
+  const load = async (how, missText) => {
+    note.hidden = true;
+    await how();
+    loaded();
+    if (document.querySelector('.missing-emails') && missText) { note.textContent = missText; note.hidden = false; }
+  };
+  afterDropInModal = loaded; // a file dropped on the window while this is open counts too
+  showModal(h('div', { class: 'modal panel missing-emails', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'missingEmailsTitle' },
+    h('h2', { id: 'missingEmailsTitle' }, drivers.length === 1 ? '1 driver has no email address' : `${drivers.length} drivers have no email address`),
+    h('div', { class: 'modal-body' },
+      h('p', { style: 'margin:0' }, `These drivers are on today's routes, but your driver list from ${fmtDateTime(a.importedAt)} has no email for them. A newer Associate Data file may have it.`),
+      h('table', { class: 'data' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Driver'), h('th', {}, 'Route'), h('th', {}, 'What\'s wrong'))),
+        h('tbody', {}, drivers.map((d) => h('tr', {},
+          h('td', {}, d.name, d.transporterId ? h('div', { class: 'mono faint' }, d.transporterId) : null),
+          h('td', {}, d.routes.join(', ')),
+          h('td', {}, d.inList ? 'In your driver list, but with no email' : 'Not in your driver list'))))),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Do you want to load a new Associate Data file first, or carry on without one? If you carry on, these drivers won\'t be emailed until you add an email for them.'),
+      h('div', { class: 'drop-here' }, 'Drop a new Associate Data file here, or use a button below.'),
+      note),
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
+      h('button', { class: 'btn', onclick: () => { afterDropInModal = null; closeModal(); onContinue(); } }, 'Continue without'),
+      h('button', { class: 'btn', onclick: () => load(() => doImport('associates')) }, 'Import…'),
+      h('button', { class: 'btn primary', onclick: () => load(() => findFiles('associates'), 'No new Associate Data file was found in your Downloads folder. Download it from Cortex, then click the button again.') }, 'Auto find new Associate Data'))));
+  return true;
 }
 
 // Where to download each file. Each step is text or a mix of text and { text, href } links, with an
@@ -1582,6 +1675,7 @@ document.addEventListener('drop', async (e) => {
   if (!paths.length) return;
   const r = await call('importPaths', paths);
   if (r.ok) for (const x of r.result) toast(x.message, 'ok', x.warnings || []);
+  if (afterDropInModal) afterDropInModal();
 });
 
 // ---------- updates ----------

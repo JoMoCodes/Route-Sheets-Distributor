@@ -6,6 +6,20 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.8',
+    items: [
+      'The app now warns you if the Routes file does not go with the route sheet PDF.',
+      'It checks the station and the day in the Routes file\'s name against the ones printed on the route sheets.',
+      'If they are different, a red box on the Distribute page tells you which day and station each file is for.',
+      'The same warning shows on the pad check before you email everyone, so sheets do not go to the wrong drivers.',
+      'To fix it, click "Auto find" or "Replace…" in the red box and load the right Routes file.',
+      '"Auto find" now reads the day in the Routes file\'s name too, like it does for the PDF. A Routes file named for today is picked first, and one named for another day is skipped.',
+      'If you downloaded Routes files for more than one station, it picks the one for the same station as your PDF.',
+      'If you downloaded the same file more than once, like "(1)" and "(2)" copies, "Auto find" uses the one with the highest number.',
+      'After "Auto find all" or "Auto find and email all", if drivers on today\'s routes have no email address, the app asks if you want to load a new Associate Data file first. You can drop the file in, pick it, or let the app find it, or carry on without one.',
+    ],
+  },
+  {
     version: '1.5.7',
     items: [
       'New "Auto find and email all" button at the top right. One click loads today\'s files from your Downloads folder, asks you for the pads, then emails every route sheet that is ready.',
