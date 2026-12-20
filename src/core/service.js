@@ -289,7 +289,7 @@ class Service {
    *
    * Only files saved today are used for the PDF and the Routes file, so yesterday's never slip in.
    * The one exception is a PDF with today's date in its name: it is tried first, and still counts
-   * when it was downloaded a day or two early.
+   * when it was downloaded a day or two early. A PDF named with another day's date is skipped.
    * Associate Data is taken when it was saved today, or at any age when none is loaded yet.
    * A file is left alone when the one already loaded was imported after it was saved.
    *
@@ -300,7 +300,7 @@ class Service {
    *
    * @param {string} dir
    * @param {{kinds?: string[], now?: Date}} [options]
-   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[]}>}
+   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[], otherDayPdf:?string}>}
    */
   async importFromFolder(dir, { kinds: only, now = new Date() } = {}) {
     const kinds = ['pdf', 'routes', 'associates'].filter((k) => !only || only.includes(k));
@@ -357,9 +357,11 @@ class Service {
       if (!date) return 1;
       return date.split('-').map((x, i) => (i < 2 ? pad2(x) : x)).join('-') === todayInName ? 0 : 2;
     };
-    const pdfs = files.filter((f) => f.ext === '.pdf')
-      .map((f) => ({ f, rank: pdfRank(f) }))
-      .filter((x) => (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
+    const ranked = files.filter((f) => f.ext === '.pdf').map((f) => ({ f, rank: pdfRank(f) }));
+    // A PDF named for another day is never used, even if it was downloaded today. It is only mentioned.
+    const otherDay = ranked.find((x) => x.rank === 2 && x.f.time >= dayStart);
+    const pdfs = ranked
+      .filter((x) => x.rank < 2 && (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
       .sort((a, b) => a.rank - b.rank || b.f.time - a.f.time)
       .map((x) => x.f);
 
@@ -386,6 +388,7 @@ class Service {
       imported: kinds.filter((k) => found[k] && !found[k].already).map((k) => found[k]),
       already: kinds.filter((k) => found[k] && found[k].already),
       missing: kinds.filter((k) => !found[k]),
+      otherDayPdf: kinds.includes('pdf') && !found.pdf && otherDay ? otherDay.f.name : null,
     };
   }
 

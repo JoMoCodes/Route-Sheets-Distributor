@@ -865,6 +865,15 @@ test('Service: finding files never uses yesterday\'s PDF or Routes file', async 
     const early = await dated.importFromFolder(dl, { kinds: ['pdf'], now: tomorrow });
     assert.deepEqual(early.imported.map((x) => x.fileName), [named]);
     fs.rmSync(path.join(dl, named));
+
+    // A PDF named for another day is skipped, even when it was only just downloaded.
+    const wrongDay = new Service(new Store(path.join(dir, 'data4')));
+    const dl2 = path.join(dir, 'Downloads2');
+    fs.mkdirSync(dl2);
+    fs.writeFileSync(path.join(dl2, 'ETDT - XYZ1 - 01-02-2020 - CYCLE_1.pdf'), pdfBuffer);
+    const skipped = await wrongDay.importFromFolder(dl2, { kinds: ['pdf'] });
+    assert.deepEqual([skipped.imported, skipped.missing], [[], ['pdf']]);
+    assert.equal(skipped.otherDayPdf, 'ETDT - XYZ1 - 01-02-2020 - CYCLE_1.pdf');
     fs.rmSync(path.join(dl, 'ETDT - XYZ1 - 01-02-2020 - CYCLE_1.pdf'));
 
     // One file at a time: only that kind is looked for, and a miss is always reported.

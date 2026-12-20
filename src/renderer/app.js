@@ -400,7 +400,7 @@ async function findFiles(kind) {
   if (r && r.state) S = r.state;
   render();
   if (!r || !r.ok) return toast((r && r.error) || 'Could not look in the Downloads folder.', 'error');
-  const { imported, already, missing } = r.result;
+  const { imported, already, missing, otherDayPdf } = r.result;
   for (const x of imported) toast(x.message, 'ok', x.warnings || []);
   // A missing Associate Data file is not a problem when a driver list is already loaded: just say so.
   const a = S.associatesMeta;
@@ -409,7 +409,7 @@ async function findFiles(kind) {
   if (gone.length) {
     const fromToday = gone.every((k) => k === 'associates') ? '' : ' from today';
     toast(`Could not find ${listWords(gone.map((k) => (gone.length > 1 ? KIND_NAME[k] : `the ${KIND_NAME[k]}`)))}${fromToday} in your Downloads folder.`, imported.length ? '' : 'error',
-      [imported.length ? 'Everything else was loaded.' : null, 'Download it first, then click "Auto find" again.', 'Saved it somewhere else? Click Import… or drag it onto this window.'].filter(Boolean));
+      [imported.length ? 'Everything else was loaded.' : null, otherDayPdf ? `Skipped "${otherDayPdf}" because its name has another day's date. To use it anyway, click Import….` : null, 'Download it first, then click "Auto find" again.', 'Saved it somewhere else? Click Import… or drag it onto this window.'].filter(Boolean));
   }
   if (noNewRoster) {
     toast(`Could not find a new Associate Data file in your Downloads folder. Still using the one from ${fmtDateTime(a.importedAt)}.`);
