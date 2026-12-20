@@ -253,6 +253,10 @@ function registerIpc() {
     return service.emailRoutes(codes, progress);
   });
 
+  // Sends routes that were fixed in the "Email all" window: they join the emails going out now,
+  // or start a new send when the last one has already gone.
+  handle('emailMore', async (codes) => (await service.queueRoutes(codes)) || service.emailRoutes(codes, progress));
+
   handle('setTheme', (theme) => {
     store.setSettings({ theme });
     nativeTheme.themeSource = theme === 'light' ? 'light' : 'dark';
