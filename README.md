@@ -8,7 +8,7 @@
 
 ## Install (Windows)
 
-1. **Download the app.** Go to the [latest release](https://github.com/JoMoCodes/Route-Sheets-Distributor/releases/latest). Under **Assets**, click the file whose name starts with `Route-Sheet-Distributor-Setup` and ends in `.exe`.
+1. **Download the app.** Go to [routesheets.deliverytrainer.com/start](https://routesheets.deliverytrainer.com/start) and click **Download for Windows**. That page also walks you through installing and setting up, with pictures.
 2. **Open the file you downloaded.** You'll usually find it in your **Downloads** folder.
 3. **If Windows shows a blue "Windows protected your PC" box,** click **More info**, then **Run anyway**. This appears because the app isn't registered with Microsoft (that costs money), not because anything is wrong.
 4. **Follow the installer.** Keep the default choices and click **Next** / **Install**, then **Finish**. On the **Shortcuts** step, leave **Create a desktop shortcut** ticked if you want one on your desktop (untick it if not). The app is always added to the Start menu.
