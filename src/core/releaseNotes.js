@@ -6,6 +6,17 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.7',
+    items: [
+      'New "Auto find and email all" button at the top right. One click loads today\'s files from your Downloads folder, asks you for the pads, then emails every route sheet that is ready.',
+      'When you click "Email all", a window now shows the emails going out. A little envelope flies to the drivers for each one, and a bar fills up as it goes.',
+      'The window lists every route with its driver, and shows if it is waiting, sending, sent, or not sent and why.',
+      'You can click "Hide" and keep working. The emails keep sending. Click the button at the top right to bring the window back.',
+      'Routes the app could not match show in a "Waiting on you" box in the same window. Pick the driver and that route sheet is emailed right away, while the others keep going.',
+      'You can now type the pads right in the window that opens before sending. The send button stays off until every wave has a pad. If you really have no pad, click "Send without pads".',
+    ],
+  },
+  {
     version: '1.5.6',
     items: [
       'New "Auto find all" button on the Distribute page. Click it and the app looks in your Downloads folder and loads your files for you.',

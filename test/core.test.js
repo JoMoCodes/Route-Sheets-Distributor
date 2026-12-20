@@ -296,6 +296,48 @@ async function serviceWithRun(dir, transport) {
   return { sv, store };
 }
 
+test('Email all: a route fixed while emails are going out joins the same send', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const fast = fakeTransport();
+    // Real emails take a moment each; that is the time the user has to fix a route.
+    const transport = { create: (o) => { const t = fast.create(o); return { ...t, sendMail: async (m) => { await new Promise((r) => setTimeout(r, 40)); return t.sendMail(m); } }; } };
+    const { sv } = await serviceWithRun(dir, transport);
+    sv.saveEmailSettings({ fromAddress: 'dispatch@gmail.com', password: 'abcd efgh ijkl mnop' });
+    assert.equal(await sv.queueRoutes(['CX102']), null, 'nothing is being sent yet');
+    const unsent = sv.unsentRoutes();
+    assert.ok(!unsent.includes('CX102'), 'CX102 waits on a decision');
+    const progress = [];
+    let joined;
+    const out = await sv.emailRoutes(unsent, (p) => {
+      progress.push(p);
+      // The user picks a driver for CX102 just as the first email is going out.
+      if (p.sending && !joined) {
+        sv.setDecision('CX102', { recipients: ['BBBB2222'] });
+        joined = sv.queueRoutes(['CX102', 'CX104']);
+      }
+    });
+    const q = await joined;
+    assert.deepEqual(q.queued, ['CX102']);
+    assert.equal(q.skipped[0].routeCode, 'CX104', 'a route that still cannot be sent is left out, with the reason');
+    assert.deepEqual(out.sent, [...unsent, 'CX102']);
+    assert.ok(sv.run.sent.CX102, 'and it is marked as sent');
+    assert.deepEqual(progress.find((p) => p.added).added, [{ routeCode: 'CX102', names: ['Bob Builder'] }]);
+    assert.equal(progress.at(-1).total, unsent.length + 1);
+    assert.equal(await sv.queueRoutes(['CX103']), null, 'once the send is over there is nothing to join');
+
+    // Picked in the first moment, while the emails are still being put together: it waits and joins.
+    sv.setDecision('CX103', { recipients: ['EEEE5555'] });
+    sv.run.sent = {};
+    const again = sv.emailRoutes(sv.unsentRoutes().filter((c) => c !== 'CX103'));
+    const early = await sv.queueRoutes(['CX103']);
+    assert.deepEqual(early.queued, ['CX103']);
+    assert.ok((await again).sent.includes('CX103'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Mailer: Gmail defaults use STARTTLS on 587; 465 uses TLS from the start', () => {
   const s = mailer.normalizeSettings({ fromAddress: ' me@gmail.com ' });
   assert.equal(s.smtpHost, 'smtp.gmail.com');
@@ -378,7 +420,13 @@ test('Email all: sends one email per ready route with its PDF page, marks each s
     assert.ok(ready.includes('CX101'));
     assert.equal(t.log.verified, 1, 'one login for the whole batch');
     assert.equal(t.log.closed, 1);
-    assert.deepEqual(progress.at(-1), { done: unsent.length, total: unsent.length, routeCode: unsent.at(-1) });
+    const last = progress.at(-1);
+    assert.deepEqual({ done: last.done, total: last.total, routeCode: last.routeCode }, { done: unsent.length, total: unsent.length, routeCode: unsent.at(-1) });
+    assert.equal(progress.filter((p) => p.ok === true).length, out.sent.length, 'each email that went out is reported');
+    assert.ok(progress.filter((p) => p.ok === false).every((p) => p.error), 'each failure comes with its reason');
+    assert.deepEqual(progress[0].routes.map((r) => r.routeCode), unsent, 'the first update lists every email that will go out');
+    assert.ok(progress[0].routes.every((r) => r.names.length), 'with the driver names');
+    assert.deepEqual(progress[1], { done: 0, total: unsent.length, routeCode: unsent[0], sending: true });
 
     const m = t.log.sent.find((x) => x.subject.includes('CX101'));
     assert.deepEqual(m.from, { name: 'Dispatch', address: 'dispatch@gmail.com' });

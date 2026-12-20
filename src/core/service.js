@@ -794,39 +794,56 @@ class Service {
     if (problem) throw new Error(`Email isn't set up yet: ${problem} Open Email settings to finish setting it up.`);
 
     this.sending = true;
+    // Lets queueRoutes wait for the list of emails while they are still being put together.
+    let listReady;
+    this.sendListReady = new Promise((resolve) => { listReady = resolve; });
     // Sent marks go to the run the emails came from, even if another run is opened meanwhile.
     const run = this.run;
     const result = { sent: [], failed: [], skipped: [] };
     let session = null;
     try {
       const pdf = this.store.readRunPdf(run.id);
-      const jobs = [];
-      for (const code of routeCodes) {
+      /** One email, ready to go: `{ job }`, or `{ skip }` with the reason it cannot be sent. */
+      const build = async (code) => {
         const route = this.routeResult(code);
         const why = this.sendProblem(route);
-        if (why) {
-          result.skipped.push({ routeCode: code, reason: why });
-          continue;
-        }
+        if (why) return { skip: { routeCode: code, reason: why } };
         const e = await buildRouteEmail(this.sheet(code), route.recipients, pdf);
-        jobs.push({
-          routeCode: code,
-          to: route.recipients.map((p) => p.email),
-          details: this.sentDetails(code, route),
-          message: mailer.buildMessage(config, {
-            to: route.recipients.map((p) => ({ name: p.name, address: p.email })),
-            subject: e.subject,
-            html: e.html,
-            text: e.text,
-            attachments: e.pdf ? [{ filename: e.pdfName, content: e.pdf, contentType: 'application/pdf' }] : [],
-          }),
-        });
+        return {
+          job: {
+            routeCode: code,
+            names: route.recipients.map((p) => p.name),
+            to: route.recipients.map((p) => p.email),
+            details: this.sentDetails(code, route),
+            message: mailer.buildMessage(config, {
+              to: route.recipients.map((p) => ({ name: p.name, address: p.email })),
+              subject: e.subject,
+              html: e.html,
+              text: e.text,
+              attachments: e.pdf ? [{ filename: e.pdfName, content: e.pdf, contentType: 'application/pdf' }] : [],
+            }),
+          },
+        };
+      };
+      const jobs = [];
+      for (const code of routeCodes) {
+        const b = await build(code);
+        if (b.job) jobs.push(b.job);
+        else result.skipped.push(b.skip);
       }
       if (!jobs.length) return result;
 
-      onProgress({ done: 0, total: jobs.length });
+      // Routes that get fixed while these go out join the end of `jobs` (see queueRoutes).
+      const queue = { jobs, build, run, onProgress, result, done: 0 };
+      this.sendQueue = queue;
+      listReady();
+      const brief = (j) => ({ routeCode: j.routeCode, names: j.names });
+      // `routes` lets the "Email all" window list every email before the first one goes out.
+      onProgress({ done: 0, total: jobs.length, routes: jobs.map(brief) });
       session = await this.openEmailSession();
-      for (const [i, job] of jobs.entries()) {
+      for (let i = 0; i < jobs.length; i++) {
+        const job = jobs[i];
+        onProgress({ done: i, total: jobs.length, routeCode: job.routeCode, sending: true });
         const r = await session.send(job.message);
         if (r.ok) {
           run.sent[job.routeCode] = { how: 'emailed', at: new Date().toISOString(), to: job.to, ...job.details };
@@ -838,13 +855,42 @@ class Service {
           result.failed.push({ routeCode: job.routeCode, error: r.error });
         }
         this.store.saveRun(run);
-        onProgress({ done: i + 1, total: jobs.length, routeCode: job.routeCode });
+        queue.done = i + 1;
+        onProgress({ done: i + 1, total: jobs.length, routeCode: job.routeCode, ok: r.ok, error: r.ok ? null : r.error });
       }
       return result;
     } finally {
+      this.sendQueue = null;
+      listReady();
       if (session) session.close();
       this.sending = false;
     }
+  }
+
+  /**
+   * Adds routes to the emails that are going out right now, so a route fixed while "Email all" is
+   * running is sent in the same go. Returns null when nothing is being sent (or the last email has
+   * already gone); the caller then sends them the normal way with emailRoutes.
+   * @returns {Promise<{queued:string[], skipped:{routeCode:string,reason:string}[]}|null>}
+   */
+  async queueRoutes(routeCodes) {
+    // A send that has only just started is still getting its emails ready: wait for its list.
+    if (this.sending && !this.sendQueue) await this.sendListReady;
+    const q = this.sendQueue;
+    if (!q || q.run !== this.run) return null;
+    const jobs = [];
+    const skipped = [];
+    for (const code of routeCodes) {
+      if (q.jobs.some((j) => j.routeCode === code)) continue;
+      const b = await q.build(code);
+      if (b.job) jobs.push(b.job);
+      else skipped.push(b.skip);
+    }
+    if (this.sendQueue !== q) return null;
+    q.jobs.push(...jobs);
+    q.result.skipped.push(...skipped);
+    if (jobs.length) q.onProgress({ done: q.done, total: q.jobs.length, added: jobs.map((j) => ({ routeCode: j.routeCode, names: j.names })) });
+    return { queued: jobs.map((j) => j.routeCode), skipped };
   }
 
   /** Sends a short test message (no attachment) to confirm the login works. */
