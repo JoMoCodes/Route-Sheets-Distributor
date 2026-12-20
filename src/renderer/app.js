@@ -126,12 +126,12 @@ function renderTopActions() {
     }, `Export all (${c.ready})`),
     h('button', {
       class: 'btn primary',
-      disabled: sendWin ? false : !!ui.sending || !S.email.unsent,
+      disabled: sendWin && !sendWin.settled ? false : !!ui.sending || !S.email.unsent,
       title: S.email.problem
         ? 'Set up email in Email settings to send route sheets straight from the app'
         : 'Email every ready route sheet that is not marked as sent yet, each to its own driver',
       // While "Email all" is running, the button brings its window back if it was hidden.
-      onclick: sendWin ? () => { if (!sendWin.dialog.isConnected) showModal(sendWin.dialog); } : emailAll,
+      onclick: sendWin && !sendWin.settled ? () => { if (!sendWin.dialog.isConnected) showModal(sendWin.dialog); } : emailAll,
     }, ui.sending ? `Sending ${ui.sending.done} of ${ui.sending.total}…` : `Email all (${S.email.unsent})`),
   );
 }
@@ -158,15 +158,7 @@ async function emailAll() {
   if (needsEmailSetup()) return;
   const p = await api.sendPlan();
   if (!p.ok) return toast(p.error, 'error');
-  showPadCheck(p.result, async () => {
-    const w = showSendProgress(p.result.total);
-    const r = (await api.emailAll(true)) || { ok: false };
-    if (r.state) S = r.state;
-    ui.sending = null;
-    sendWin = null;
-    render();
-    finishSendProgress(w, r);
-  });
+  showPadCheck(p.result, () => runSend(showSendProgress(), api.emailAll(true), true));
 }
 
 // ---------- the "Email all" window ----------
@@ -194,31 +186,118 @@ const ICON = {
   cross: () => svg('0 0 24 24', 'M7 7l10 10M17 7L7 17'),
 };
 
-function showSendProgress(total) {
-  const w = { total, sent: 0, failed: 0, rows: new Map() };
+function showSendProgress() {
+  const w = { rows: new Map(), needs: new Map(), busy: 0, settled: false, error: null };
   w.arrived = h('span', { class: 'send-arrived' }, '0');
   w.to = h('div', { class: 'send-end' }, h('div', { class: 'send-end-icon' }, ICON.inbox(), w.arrived), 'Drivers');
   w.hero = h('div', { class: 'send-hero waiting' },
     h('div', { class: 'send-end' }, h('div', { class: 'send-end-icon' }, ICON.sheet()), 'Route sheets'),
     h('div', { class: 'send-track' }),
     w.to);
+  w.banner = h('div', { class: 'send-hero done', hidden: true });
   w.title = h('h2', { id: 'sendTitle' }, 'Sending route sheets');
   w.count = h('div', { class: 'send-count', role: 'status' }, 'Getting the emails ready…');
   w.fill = h('div', { class: 'send-bar-fill' });
   w.list = h('div', { class: 'send-list' });
-  w.note = h('span', { class: 'muted send-note' }, 'You can hide this window. The emails keep sending.');
+  w.needsHead = h('div', { class: 'send-needs-head' });
+  w.needsList = h('div', { class: 'send-needs-list' });
+  w.needsBox = h('div', { class: 'send-needs' }, w.needsHead,
+    h('div', { class: 'send-needs-sub' }, 'Pick who gets each one. It is sent right away, while the others keep going.'),
+    w.needsList);
+  w.note = h('span', { class: 'muted send-note' });
   w.button = h('button', { class: 'btn', onclick: closeModal }, 'Hide');
+  // Routes the app could not match by itself can be fixed right here while the rest go out.
+  for (const r of S.distribution.routes) {
+    if (!r.hasSheet || (r.state !== 'needs-decision' && r.state !== 'exception')) continue;
+    const el = sendNeedRow(w, r);
+    w.needs.set(r.routeCode, el);
+    w.needsList.append(el);
+  }
   w.dialog = h('div', { class: 'modal panel send-win', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sendTitle' },
-    w.title, w.hero,
+    w.title, w.hero, w.banner,
     h('div', {}, w.count, h('div', { class: 'send-bar' }, w.fill)),
-    w.list,
+    h('div', { class: 'modal-body' }, w.needsBox, w.list),
     h('div', { class: 'toolbar', style: 'justify-content:space-between' }, w.note, w.button));
+  refreshSendWindow(w);
   sendWin = w;
   showModal(w.dialog);
   return w;
 }
 
+/** One route that is waiting on the user, with a button for each driver it could go to. */
+function sendNeedRow(w, r) {
+  const pad = r.sheet && r.sheet.pad;
+  const choose = (decision) => resolveInSendWindow(w, r.routeCode, decision);
+  const options = r.listed.filter((c) => c.valid).map((c) => {
+    const suggested = r.suggestion === c.transporterId;
+    return h('button', {
+      class: suggested ? 'btn primary small' : 'btn small',
+      title: suggested ? `Suggested: ${r.suggestionReason}` : c.email || 'No email address on file',
+      onclick: () => choose({ recipients: [c.transporterId] }),
+    }, `${suggested ? '★ ' : ''}Send to ${firstName(c.rosterName || c.routesName)}`);
+  });
+  return h('div', { class: 'send-need' },
+    h('div', { class: 'send-who' },
+      h('span', { class: 'send-code' }, r.routeCode),
+      h('span', { class: 'send-names' }, r.headline),
+      h('div', { class: 'send-need-wave' }, r.sheet && r.sheet.waveTime ? `${r.sheet.waveTime} · ${pad ? `Pad ${pad}` : 'No pad typed'}` : 'No wave time')),
+    h('div', { class: 'send-need-actions' },
+      options.length ? options : h('button', { class: 'btn small', onclick: () => { closeModal(); ui.selected = r.routeCode; go('distribute'); } }, 'Pick someone…'),
+      h('button', { class: 'btn small', onclick: () => choose({ skipped: true }) }, "Don't send")));
+}
+
+async function resolveInSendWindow(w, routeCode, decision) {
+  const el = w.needs.get(routeCode);
+  for (const b of el.querySelectorAll('button')) b.disabled = true;
+  const d = await api.setDecision(routeCode, decision);
+  if (d.state) S = d.state;
+  render();
+  if (!d.ok) {
+    for (const b of el.querySelectorAll('button')) b.disabled = false;
+    return toast(d.error, 'error');
+  }
+  w.needs.delete(routeCode);
+  el.remove();
+  if (!decision.skipped) return runSend(w, api.emailMore([routeCode]), false);
+  refreshSendWindow(w);
+  if (!w.busy) settleSend(w);
+}
+
+/** Follows one send to its end. Several can overlap: the first batch, plus routes fixed meanwhile. */
+async function runSend(w, promise, first) {
+  w.busy++;
+  const r = (await promise) || { ok: false, error: 'Nothing was sent.' };
+  if (r.state) S = r.state;
+  w.busy--;
+  if (!r.ok && first) w.error = r.error;
+  else if (!r.ok) toast(r.error, 'error');
+  for (const x of (r.ok && r.result && r.result.skipped) || []) {
+    const row = addSendRow(w, { routeCode: x.routeCode, names: [] });
+    setSendRow(row, 'failed', 'Skipped', x.reason);
+  }
+  if (!w.busy) {
+    ui.sending = null;
+    settleSend(w);
+  }
+  render();
+}
+
+function addSendRow(w, r) {
+  let row = w.rows.get(r.routeCode);
+  if (!row) {
+    row = { status: h('span', { class: 'send-status' }), detail: h('div', { class: 'send-detail', hidden: true }) };
+    row.el = h('div', { class: 'send-row' },
+      h('div', { class: 'send-who' }, h('span', { class: 'send-code' }, r.routeCode), h('span', { class: 'send-names' }, r.names.join(', ')), row.detail),
+      row.status);
+    w.rows.set(r.routeCode, row);
+    w.list.append(row.el);
+  }
+  setSendRow(row, 'waiting', 'Waiting');
+  return row;
+}
+
 function setSendRow(row, tone, label, detail) {
+  row.tone = tone;
   row.el.className = `send-row ${tone}`;
   const mark = tone === 'sending' ? h('span', { class: 'send-spinner' }) : tone === 'sent' ? ICON.check() : tone === 'failed' ? ICON.cross() : null;
   row.status.replaceChildren(...[mark, label].filter(Boolean));
@@ -226,82 +305,92 @@ function setSendRow(row, tone, label, detail) {
   row.detail.hidden = !detail;
 }
 
+const sendCounts = (w) => {
+  const tones = [...w.rows.values()].map((r) => r.tone);
+  const count = (t) => tones.filter((x) => x === t).length;
+  return { total: tones.length, sent: count('sent'), failed: count('failed'), needs: w.needs.size };
+};
+
+/** Brings the counter, the bar and the "Waiting on you" heading in line with the rows. */
+function refreshSendWindow(w) {
+  const c = sendCounts(w);
+  if (c.total) w.count.textContent = `${c.sent + c.failed} of ${c.total} sent`;
+  w.fill.style.width = `${c.total ? Math.round(((c.sent + c.failed) / c.total) * 100) : 0}%`;
+  w.needsBox.hidden = !c.needs;
+  w.needsHead.textContent = `Waiting on you (${c.needs})`;
+  if (!w.settled) w.note.textContent = 'You can hide this window. The emails keep sending.';
+}
+
 function updateSendProgress(w, p) {
-  if (p.routes) {
-    w.total = p.total;
+  if (p.routes || p.added) {
+    // More emails joined after a pause: back from the result to the moving picture.
+    w.settled = false;
+    w.banner.hidden = true;
+    w.hero.hidden = false;
     w.hero.classList.remove('waiting');
-    w.list.replaceChildren(...p.routes.map((r) => {
-      const row = { status: h('span', { class: 'send-status' }), detail: h('div', { class: 'send-detail', hidden: true }) };
-      row.el = h('div', { class: 'send-row' },
-        h('div', { class: 'send-who' }, h('span', { class: 'send-code' }, r.routeCode), h('span', { class: 'send-names' }, r.names.join(', ')), row.detail),
-        row.status);
-      setSendRow(row, 'waiting', 'Waiting');
-      w.rows.set(r.routeCode, row);
-      return row.el;
-    }));
+    w.title.textContent = 'Sending route sheets';
+    w.fill.classList.remove('warn', 'ok');
+    w.button.textContent = 'Hide';
+    w.button.className = 'btn';
+    for (const r of p.routes || p.added) addSendRow(w, r);
   }
   const row = w.rows.get(p.routeCode);
   if (row && p.sending) {
     setSendRow(row, 'sending', 'Sending…');
     row.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   } else if (row && p.ok) {
-    w.sent++;
     setSendRow(row, 'sent', 'Sent');
+    const sent = sendCounts(w).sent;
     // One envelope flies from the route sheets to the drivers for every email that goes out.
     const fly = h('div', { class: 'send-fly' }, ICON.envelope());
-    fly.addEventListener('animationend', () => {
+    const land = () => {
       fly.remove();
-      w.arrived.textContent = String(w.sent);
+      w.arrived.textContent = String(sent);
       w.to.classList.remove('bump');
       void w.to.offsetWidth; // restarts the little bounce
       w.to.classList.add('bump');
-    });
+    };
+    fly.addEventListener('animationend', land);
     w.hero.append(fly);
     // With motion turned off there is no flight to wait for.
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { fly.remove(); w.arrived.textContent = String(w.sent); }
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) land();
   } else if (row && p.ok === false) {
-    w.failed++;
     setSendRow(row, 'failed', 'Not sent', p.error);
   }
-  w.count.textContent = `${p.done} of ${p.total} sent`;
-  w.fill.style.width = `${p.total ? Math.round((p.done / p.total) * 100) : 0}%`;
+  refreshSendWindow(w);
 }
 
-/** Turns the window into the result: a green tick when everything went out, amber when some did not. */
-function finishSendProgress(w, r) {
-  // Window was hidden: say how it went in the corner instead, like before.
+/** Nothing is going out any more: show how it went, and what still waits on the user. */
+function settleSend(w) {
+  const c = sendCounts(w);
+  const summary = `${plural(c.sent, 'route sheet')} emailed${c.failed ? `. ${c.failed} could not be sent` : ''}${c.needs ? `. ${c.needs} still ${c.needs === 1 ? 'needs' : 'need'} you` : ''}.`;
+  // Window was hidden: say how it went in the corner instead.
   if (!w.dialog.isConnected) {
-    if (r.ok && r.result) reportSend(r.result);
-    else if (!r.ok) toast(r.error, 'error');
-    return;
+    if (sendWin === w) sendWin = null;
+    const details = [...w.rows].filter(([, r]) => r.tone === 'failed').map(([code, r]) => `${code}: ${r.detail.textContent}`);
+    return toast(w.error && !c.total ? w.error : summary, w.error || c.failed ? 'error' : 'ok', details);
   }
-  const res = r.ok && r.result ? r.result : { sent: [], failed: [], skipped: [] };
-  const n = res.sent.length;
-  const bad = res.failed.length + res.skipped.length;
-  const tone = !r.ok ? 'failed' : bad ? 'warn' : 'ok';
-  w.title.textContent = !r.ok ? 'The emails could not be sent' : bad ? 'Some emails did not go out' : 'All sent';
-  w.hero.className = `send-hero done ${tone}`;
-  w.hero.replaceChildren(
+  w.settled = true;
+  const nothing = !!w.error && !c.total;
+  const tone = nothing ? 'failed' : c.failed || c.needs ? 'warn' : 'ok';
+  w.title.textContent = nothing ? 'The emails could not be sent' : c.failed ? 'Some emails did not go out' : c.needs ? 'Sent everything that was ready' : 'All sent';
+  w.hero.hidden = true;
+  w.banner.hidden = false;
+  w.banner.className = `send-hero done ${tone}`;
+  w.banner.replaceChildren(
     h('div', { class: 'send-done-mark' }, tone === 'ok' ? ICON.check() : tone === 'warn' ? '!' : ICON.cross()),
-    h('div', { class: 'send-done-text' }, !r.ok ? r.error
-      : `${plural(n, 'route sheet')} emailed${res.failed.length ? `. ${res.failed.length} could not be sent` : ''}${res.skipped.length ? `. ${res.skipped.length} skipped` : ''}.`));
-  w.count.textContent = r.ok ? `${n} of ${w.total} sent` : 'Nothing was sent';
-  w.fill.style.width = r.ok ? '100%' : '0%';
+    h('div', { class: 'send-done-text' }, nothing ? w.error : summary));
+  if (nothing) w.count.textContent = 'Nothing was sent';
+  w.fill.classList.toggle('ok', tone === 'ok');
   w.fill.classList.toggle('warn', tone !== 'ok');
-  for (const x of res.skipped) {
-    const row = { status: h('span', { class: 'send-status' }), detail: h('div', { class: 'send-detail' }) };
-    row.el = h('div', { class: 'send-row' }, h('div', { class: 'send-who' }, h('span', { class: 'send-code' }, x.routeCode), row.detail), row.status);
-    setSendRow(row, 'failed', 'Skipped', x.reason);
-    w.list.append(row.el);
-  }
   // The ones that need attention go to the top so they are not missed in a long list.
-  const trouble = [...w.list.children].filter((el) => el.classList.contains('failed'));
-  w.list.prepend(...trouble);
+  w.list.prepend(...[...w.rows.values()].filter((r) => r.tone === 'failed').map((r) => r.el));
   w.list.scrollTop = 0;
-  w.note.textContent = bad ? 'Fix the ones in red, then click Email all again to send just those.' : '';
+  w.note.textContent = c.failed ? 'Fix the ones in red, then click Email all again to send just those.'
+    : c.needs ? 'Pick who gets the ones above, or close this and do it later.' : '';
   w.button.textContent = 'Done';
-  w.button.className = 'btn primary';
-  w.button.focus();
+  w.button.className = c.needs ? 'btn' : 'btn primary';
+  if (!c.needs) w.button.focus();
 }
 
 /**
@@ -1480,6 +1569,8 @@ api.onDisplayChanged((d) => { applyDisplay(d); if (S && ui.view === 'help') rend
 api.onEmailProgress((p) => {
   ui.sending = p;
   if (S) renderTopActions();
+  // A finished window that was closed is done with; a later single send must not wake it up.
+  if (sendWin && sendWin.settled && !sendWin.dialog.isConnected) sendWin = null;
   if (sendWin) updateSendProgress(sendWin, p);
 });
 

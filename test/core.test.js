@@ -296,6 +296,40 @@ async function serviceWithRun(dir, transport) {
   return { sv, store };
 }
 
+test('Email all: a route fixed while emails are going out joins the same send', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const fast = fakeTransport();
+    // Real emails take a moment each; that is the time the user has to fix a route.
+    const transport = { create: (o) => { const t = fast.create(o); return { ...t, sendMail: async (m) => { await new Promise((r) => setTimeout(r, 40)); return t.sendMail(m); } }; } };
+    const { sv } = await serviceWithRun(dir, transport);
+    sv.saveEmailSettings({ fromAddress: 'dispatch@gmail.com', password: 'abcd efgh ijkl mnop' });
+    assert.equal(await sv.queueRoutes(['CX102']), null, 'nothing is being sent yet');
+    const unsent = sv.unsentRoutes();
+    assert.ok(!unsent.includes('CX102'), 'CX102 waits on a decision');
+    const progress = [];
+    let joined;
+    const out = await sv.emailRoutes(unsent, (p) => {
+      progress.push(p);
+      // The user picks a driver for CX102 just as the first email is going out.
+      if (p.sending && !joined) {
+        sv.setDecision('CX102', { recipients: ['BBBB2222'] });
+        joined = sv.queueRoutes(['CX102', 'CX104']);
+      }
+    });
+    const q = await joined;
+    assert.deepEqual(q.queued, ['CX102']);
+    assert.equal(q.skipped[0].routeCode, 'CX104', 'a route that still cannot be sent is left out, with the reason');
+    assert.deepEqual(out.sent, [...unsent, 'CX102']);
+    assert.ok(sv.run.sent.CX102, 'and it is marked as sent');
+    assert.deepEqual(progress.find((p) => p.added).added, [{ routeCode: 'CX102', names: ['Bob Builder'] }]);
+    assert.equal(progress.at(-1).total, unsent.length + 1);
+    assert.equal(await sv.queueRoutes(['CX103']), null, 'once the send is over there is nothing to join');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Mailer: Gmail defaults use STARTTLS on 587; 465 uses TLS from the start', () => {
   const s = mailer.normalizeSettings({ fromAddress: ' me@gmail.com ' });
   assert.equal(s.smtpHost, 'smtp.gmail.com');

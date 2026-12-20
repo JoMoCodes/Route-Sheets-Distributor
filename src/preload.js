@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
   googleSignOut: call('googleSignOut'),
   sendEmail: call('sendEmail'),
   emailAll: call('emailAll'),
+  emailMore: call('emailMore'),
   sendPlan: call('sendPlan'),
   onEmailProgress: (cb) => ipcRenderer.on('email-progress', (_e, p) => cb(p)),
   setTheme: call('setTheme'),

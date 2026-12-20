@@ -366,7 +366,7 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
 .pad-check-routes { font-size: 12px; color: var(--faint); margin-top: 2px; }
 
 /* The "Email all" window */
-.send-win { width: min(560px, 94vw); }
+.send-win { width: min(600px, 94vw); }
 .send-win h2 { margin: 0; }
 .send-hero { position: relative; height: 96px; padding: 0 26px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-2); display: flex; align-items: center; gap: 14px; overflow: hidden; flex: none; }
 .send-end { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); z-index: 1; }
@@ -392,8 +392,9 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
 .send-bar { height: 8px; border-radius: 4px; background: var(--gray-bg); overflow: hidden; }
 .send-bar-fill { width: 0; height: 100%; border-radius: 4px; background: var(--accent); transition: width .35s ease; }
 .send-bar-fill.warn { background: var(--amber); }
-.send-hero.done.ok ~ div .send-bar-fill { background: var(--green); }
-.send-list { min-height: 60px; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+.send-bar-fill.ok { background: var(--green); }
+.send-hero[hidden] { display: none; }
+.send-list { flex: none; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
 .send-list:empty { display: none; }
 .send-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); transition: background .25s; }
 .send-row:last-child { border-bottom: 0; }
@@ -426,3 +427,14 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
   .send-track, .send-spinner, .send-end.bump .send-end-icon, .send-row.sent .send-status svg, .send-done-mark { animation: none; }
   .send-bar-fill { transition: none; }
 }
+
+/* Routes that wait on the user, fixed inside the "Email all" window */
+.send-needs { flex: none; border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border)); background: var(--amber-bg); border-radius: 10px; padding: 10px 12px 4px; }
+.send-needs[hidden] { display: none; }
+.send-needs-head { font-weight: 700; color: var(--amber); }
+.send-needs-sub { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+.send-needs-list { max-height: 170px; overflow-y: auto; }
+.send-need { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid color-mix(in srgb, var(--amber) 25%, var(--border)); }
+.send-need-wave { font-size: 12px; color: var(--faint); margin-top: 2px; }
+.send-need-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 55%; }
+.send-needs ~ .send-list { max-height: 190px; }
