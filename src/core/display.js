@@ -28,7 +28,7 @@ function stepTextSize(textSize, step) {
 }
 
 /**
- * The frosted look is Windows 11's "Mica" window background. It needs Windows 11 22H2
+ * The frosted look is Windows 11's "Acrylic" window background. It needs Windows 11 22H2
  * (build 22621) or newer; older Windows keeps the plain background.
  */
 function frostedSupported(platform, release) {

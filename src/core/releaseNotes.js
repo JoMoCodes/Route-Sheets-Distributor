@@ -6,6 +6,15 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.12',
+    items: [
+      'The frosted look is now much more see-through. You can see a blur of whatever is behind the window.',
+      'The side menu, the top bar and the space between the boxes are the see-through parts.',
+      'The boxes, buttons and pop-up windows stay solid, so everything in them is as easy to read as before.',
+      'Turn it on and off with the "Change Appearance" button at the bottom left, the same as before. It still needs Windows 11.',
+    ],
+  },
+  {
     version: '1.5.11',
     items: [
       'New "Change Appearance" button at the bottom left, under Light mode. Click it for a frosted look, where your desktop\'s colors show softly through the window.',

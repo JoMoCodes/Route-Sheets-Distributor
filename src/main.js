@@ -69,14 +69,14 @@ const canFrost = () => frostedSupported(process.platform, os.release());
 const displayInfo = (d = display()) => ({ ...d, frostedAvailable: canFrost(), frostedOn: frostedActive(d, canFrost()) });
 
 /**
- * Turns the frosted window background (Windows 11 "Mica") on or off. Turning it on makes the
+ * Turns the frosted window background (Windows 11 "Acrylic") on or off. Turning it on makes the
  * window background see-through; turning it off puts the plain color back. Windows picks the
  * dark or light frosted look from the app's dark/light mode.
  */
 function applyWindowLook(d) {
   if (!win || win.isDestroyed() || !canFrost()) return;
   if (frostedActive(d, true)) {
-    win.setBackgroundMaterial('mica');
+    win.setBackgroundMaterial('acrylic');
   } else {
     win.setBackgroundMaterial('none');
     win.setBackgroundColor(plainBackground(d.theme));
