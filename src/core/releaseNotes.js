@@ -14,6 +14,7 @@ const RELEASE_NOTES = [
       'It also loads a new Associate Data file if you downloaded one today.',
       'If one file is missing, the others still load. The app tells you what it could not find, like when there is no new Associate Data.',
       'The files can have any name. The app looks inside each one to tell what it is.',
+      'A route sheet PDF with today\'s date in its name is picked first. It still counts if you downloaded it the night before.',
       'Nothing else changed. You can still click "Import…" or drag the files onto the window.',
     ],
   },

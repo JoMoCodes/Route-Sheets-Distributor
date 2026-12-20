@@ -855,6 +855,18 @@ test('Service: finding files never uses yesterday\'s PDF or Routes file', async 
     assert.deepEqual(r.missing, ['pdf', 'routes']);
     assert.equal(sv.run.pdf, null);
 
+    // A PDF with that day's date in its name still counts when it was downloaded the evening before,
+    // and it wins over a newer PDF named for another day.
+    const mdY = `${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}-${tomorrow.getFullYear()}`;
+    const named = `ETDT - XYZ1 - ${mdY} - CYCLE_1.pdf`;
+    const dated = new Service(new Store(path.join(dir, 'data3')));
+    fs.writeFileSync(path.join(dl, named), pdfBuffer);
+    fs.writeFileSync(path.join(dl, 'ETDT - XYZ1 - 01-02-2020 - CYCLE_1.pdf'), pdfBuffer);
+    const early = await dated.importFromFolder(dl, { kinds: ['pdf'], now: tomorrow });
+    assert.deepEqual(early.imported.map((x) => x.fileName), [named]);
+    fs.rmSync(path.join(dl, named));
+    fs.rmSync(path.join(dl, 'ETDT - XYZ1 - 01-02-2020 - CYCLE_1.pdf'));
+
     // One file at a time: only that kind is looked for, and a miss is always reported.
     const one = await sv.importFromFolder(dl, { kinds: ['pdf'], now: tomorrow });
     assert.deepEqual([one.imported, one.already, one.missing], [[], [], ['pdf']]);

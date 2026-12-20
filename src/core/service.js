@@ -54,6 +54,8 @@ function runLabel(run) {
 // Finding the day's files in Downloads: skip huge files, and don't open more than a few of each type.
 const AUTO_FIND_MAX_BYTES = 100 * 1024 * 1024;
 const AUTO_FIND_MAX_TRIES = 8;
+// A PDF named with today's date may have been downloaded up to two days early.
+const AUTO_FIND_EARLY_MS = 2 * 24 * 3600 * 1000;
 
 /** Guesses what kind of file this is from its extension and headers. */
 async function detectKind(filePath, buffer) {
@@ -286,6 +288,8 @@ class Service {
    * its exports "Routes_….xlsx" and "AssociateData….csv" with extra bits that change.
    *
    * Only files saved today are used for the PDF and the Routes file, so yesterday's never slip in.
+   * The one exception is a PDF with today's date in its name: it is tried first, and still counts
+   * when it was downloaded a day or two early.
    * Associate Data is taken when it was saved today, or at any age when none is loaded yet.
    * A file is left alone when the one already loaded was imported after it was saved.
    *
@@ -344,10 +348,25 @@ class Service {
     };
 
     // PDFs first, like a drop, so the Routes file lands in the same run.
+    // The PDF shared on Slack is named like "ETDT - DHO8 - 12-20-2026 - CYCLE_1.pdf". One with today's
+    // date in its name goes first, and counts even if it was downloaded the evening before.
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const todayInName = `${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}-${now.getFullYear()}`;
+    const pdfRank = (f) => {
+      const date = (f.name.match(/(?<!\d)\d{1,2}-\d{1,2}-\d{4}(?!\d)/) || [])[0];
+      if (!date) return 1;
+      return date.split('-').map((x, i) => (i < 2 ? pad2(x) : x)).join('-') === todayInName ? 0 : 2;
+    };
+    const pdfs = files.filter((f) => f.ext === '.pdf')
+      .map((f) => ({ f, rank: pdfRank(f) }))
+      .filter((x) => (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
+      .sort((a, b) => a.rank - b.rank || b.f.time - a.f.time)
+      .map((x) => x.f);
+
     for (const kind of kinds) {
-      for (const f of files) {
+      for (const f of kind === 'pdf' ? pdfs : files) {
         if (found[kind]) break;
-        if (f.time < since[kind]) break;
+        if (kind !== 'pdf' && f.time < since[kind]) break;
         if (kind === 'pdf' ? f.ext !== '.pdf' : f.ext === '.pdf') continue;
         if (kind === 'associates' && f.ext !== '.csv') continue;
         if (f.used || tried[f.ext] >= AUTO_FIND_MAX_TRIES) continue;
