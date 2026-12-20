@@ -8,11 +8,26 @@ const RELEASE_NOTES = [
   {
     version: '1.5.7',
     items: [
+      'New "Auto find and email all" button at the top right. One click loads today\'s files from your Downloads folder, asks you for the pads, then emails every route sheet that is ready.',
       'When you click "Email all", a window now shows the emails going out. A little envelope flies to the drivers for each one, and a bar fills up as it goes.',
       'The window lists every route with its driver, and shows if it is waiting, sending, sent, or not sent and why.',
       'You can click "Hide" and keep working. The emails keep sending. Click the button at the top right to bring the window back.',
       'Routes the app could not match show in a "Waiting on you" box in the same window. Pick the driver and that route sheet is emailed right away, while the others keep going.',
       'You can now type the pads right in the window that opens before sending. The send button stays off until every wave has a pad. If you really have no pad, click "Send without pads".',
+    ],
+  },
+  {
+    version: '1.5.6',
+    items: [
+      'New "Auto find all" button on the Distribute page. Click it and the app looks in your Downloads folder and loads your files for you.',
+      'Each box also has its own "Auto find" button. Use it to find just that one file.',
+      'It picks up the route sheet PDF and the Routes file you downloaded today. It never uses yesterday\'s files.',
+      'It also loads a new Associate Data file if you downloaded one today.',
+      'If one file is missing, the others still load. The app tells you what it could not find, like when there is no new Associate Data.',
+      'Each time a file is not found, the app reminds you what to do next. A "Show me where to get it" button opens the steps for that file.',
+      'The files can have any name. The app looks inside each one to tell what it is.',
+      'A route sheet PDF with today\'s date in its name is picked first. It still counts if you downloaded it the night before. A PDF named for another day is skipped.',
+      'Nothing else changed. You can still click "Import…" or drag the files onto the window.',
     ],
   },
   {

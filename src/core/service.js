@@ -51,6 +51,12 @@ function runLabel(run) {
   return [run.station, pretty, run.cycle].filter(Boolean).join(' · ');
 }
 
+// Finding the day's files in Downloads: skip huge files, and don't open more than a few of each type.
+const AUTO_FIND_MAX_BYTES = 100 * 1024 * 1024;
+const AUTO_FIND_MAX_TRIES = 8;
+// A PDF named with today's date may have been downloaded up to two days early.
+const AUTO_FIND_EARLY_MS = 2 * 24 * 3600 * 1000;
+
 /** Guesses what kind of file this is from its extension and headers. */
 async function detectKind(filePath, buffer) {
   const ext = path.extname(filePath).toLowerCase();
@@ -273,6 +279,117 @@ class Service {
       return { kind, message: `Read ${unique.length} route sheets from ${fileName}${failed ? ` — ${failed} did not pass the number check` : ' — all numbers check out'}.`, warnings };
     }
     throw new Error(`Unknown import kind ${kind}`);
+  }
+
+  /**
+   * Looks in a folder (the computer's Downloads folder) for the day's files and imports the newest
+   * one of each kind, so nobody has to pick or drag them. Files are recognised by what is inside
+   * them, not by their name: the route sheet PDF from Slack has no fixed name, and Cortex names
+   * its exports "Routes_….xlsx" and "AssociateData….csv" with extra bits that change.
+   *
+   * Only files saved today are used for the PDF and the Routes file, so yesterday's never slip in.
+   * The one exception is a PDF with today's date in its name: it is tried first, and still counts
+   * when it was downloaded a day or two early. A PDF named with another day's date is skipped.
+   * Associate Data is taken when it was saved today, or at any age when none is loaded yet.
+   * A file is left alone when the one already loaded was imported after it was saved.
+   *
+   * A kind that can't be found never stops the others: it is only listed under `missing`
+   * (the screen words a missing Associate Data file gently when a driver list is already loaded).
+   * `kinds` limits the search to some kinds (one "Auto find" button per file). Asking for the
+   * Associate Data on its own takes the newest one of any age that is newer than what is loaded.
+   *
+   * @param {string} dir
+   * @param {{kinds?: string[], now?: Date}} [options]
+   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[], otherDayPdf:?string}>}
+   */
+  async importFromFolder(dir, { kinds: only, now = new Date() } = {}) {
+    const kinds = ['pdf', 'routes', 'associates'].filter((k) => !only || only.includes(k));
+    const all = kinds.length === 3;
+    let names;
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      throw new Error(`Can't open the Downloads folder (${dir}). Use Import… or drag the files in instead.`);
+    }
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const files = [];
+    for (const name of names) {
+      const ext = path.extname(name).toLowerCase();
+      if (!['.pdf', '.xlsx', '.csv'].includes(ext) || name.startsWith('~$')) continue;
+      try {
+        const full = path.join(dir, name);
+        const st = fs.statSync(full);
+        if (!st.isFile() || !st.size || st.size > AUTO_FIND_MAX_BYTES) continue;
+        // A download's "created" time is when it landed here, even if the browser kept an older "modified" time.
+        files.push({ full, name, ext, time: Math.max(st.mtimeMs, st.birthtimeMs || 0) });
+      } catch { /* vanished or unreadable: skip it */ }
+    }
+    files.sort((a, b) => b.time - a.time);
+
+    const associates = this.store.getAssociates();
+    const loadedAt = {
+      pdf: this.run.pdf ? Date.parse(this.run.pdf.importedAt) : 0,
+      routes: this.run.routesFile ? Date.parse(this.run.routesFile.importedAt) : 0,
+      associates: associates ? Date.parse(associates.importedAt) : 0,
+    };
+    const since = { pdf: dayStart, routes: dayStart, associates: associates && all ? dayStart : 0 };
+    const found = {};
+    const tried = { '.pdf': 0, '.xlsx': 0, '.csv': 0 };
+    const read = (f) => { try { return fs.readFileSync(f.full); } catch { return null; } };
+    /** Settles one kind with this file: imports it, or notes that it is already loaded. False when it is not that kind of file. */
+    const take = async (kind, f, buffer) => {
+      if (Math.floor(f.time) <= loadedAt[kind]) { found[kind] = { already: true }; return true; }
+      try {
+        found[kind] = { ...(await this.importFile(f.full, buffer, kind)), fileName: f.name };
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // PDFs first, like a drop, so the Routes file lands in the same run.
+    // The PDF shared on Slack is named like "ETDT - DHO8 - 12-20-2026 - CYCLE_1.pdf". One with today's
+    // date in its name goes first, and counts even if it was downloaded the evening before.
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const todayInName = `${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}-${now.getFullYear()}`;
+    const pdfRank = (f) => {
+      const date = (f.name.match(/(?<!\d)\d{1,2}-\d{1,2}-\d{4}(?!\d)/) || [])[0];
+      if (!date) return 1;
+      return date.split('-').map((x, i) => (i < 2 ? pad2(x) : x)).join('-') === todayInName ? 0 : 2;
+    };
+    const ranked = files.filter((f) => f.ext === '.pdf').map((f) => ({ f, rank: pdfRank(f) }));
+    // A PDF named for another day is never used, even if it was downloaded today. It is only mentioned.
+    const otherDay = ranked.find((x) => x.rank === 2 && x.f.time >= dayStart);
+    const pdfs = ranked
+      .filter((x) => x.rank < 2 && (x.rank === 0 ? x.f.time >= dayStart - AUTO_FIND_EARLY_MS : x.f.time >= dayStart))
+      .sort((a, b) => a.rank - b.rank || b.f.time - a.f.time)
+      .map((x) => x.f);
+
+    for (const kind of kinds) {
+      for (const f of kind === 'pdf' ? pdfs : files) {
+        if (found[kind]) break;
+        if (kind !== 'pdf' && f.time < since[kind]) break;
+        if (kind === 'pdf' ? f.ext !== '.pdf' : f.ext === '.pdf') continue;
+        if (kind === 'associates' && f.ext !== '.csv') continue;
+        if (f.used || tried[f.ext] >= AUTO_FIND_MAX_TRIES) continue;
+        const buffer = read(f);
+        if (!buffer) continue;
+        if (f.ext === '.csv') {
+          const isKind = await detectKind(f.full, buffer).then((k) => k === kind, () => false);
+          if (!isKind) continue;
+        }
+        tried[f.ext]++;
+        if (await take(kind, f, buffer)) f.used = true;
+      }
+    }
+
+    return {
+      folder: dir,
+      imported: kinds.filter((k) => found[k] && !found[k].already).map((k) => found[k]),
+      already: kinds.filter((k) => found[k] && found[k].already),
+      missing: kinds.filter((k) => !found[k]),
+      otherDayPdf: kinds.includes('pdf') && !found.pdf && otherDay ? otherDay.f.name : null,
+    };
   }
 
   /** Drops decisions that no longer make sense after a re-import (e.g. a chosen driver left the route). */
@@ -677,6 +794,9 @@ class Service {
     if (problem) throw new Error(`Email isn't set up yet: ${problem} Open Email settings to finish setting it up.`);
 
     this.sending = true;
+    // Lets queueRoutes wait for the list of emails while they are still being put together.
+    let listReady;
+    this.sendListReady = new Promise((resolve) => { listReady = resolve; });
     // Sent marks go to the run the emails came from, even if another run is opened meanwhile.
     const run = this.run;
     const result = { sent: [], failed: [], skipped: [] };
@@ -716,6 +836,7 @@ class Service {
       // Routes that get fixed while these go out join the end of `jobs` (see queueRoutes).
       const queue = { jobs, build, run, onProgress, result, done: 0 };
       this.sendQueue = queue;
+      listReady();
       const brief = (j) => ({ routeCode: j.routeCode, names: j.names });
       // `routes` lets the "Email all" window list every email before the first one goes out.
       onProgress({ done: 0, total: jobs.length, routes: jobs.map(brief) });
@@ -740,6 +861,7 @@ class Service {
       return result;
     } finally {
       this.sendQueue = null;
+      listReady();
       if (session) session.close();
       this.sending = false;
     }
@@ -752,6 +874,8 @@ class Service {
    * @returns {Promise<{queued:string[], skipped:{routeCode:string,reason:string}[]}|null>}
    */
   async queueRoutes(routeCodes) {
+    // A send that has only just started is still getting its emails ready: wait for its list.
+    if (this.sending && !this.sendQueue) await this.sendListReady;
     const q = this.sendQueue;
     if (!q || q.run !== this.run) return null;
     const jobs = [];
