@@ -235,6 +235,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .modal-body { overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .help-modal { width: min(640px, 100%); }
 .missing-emails { width: min(660px, 100%); }
+.drop-here { border: 2px dashed var(--border); border-radius: 10px; padding: 18px; text-align: center; color: var(--muted); }
 .help-modal a { color: var(--accent); }
 .help-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 14px; }
 .help-shot { display: block; max-width: 100%; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; }

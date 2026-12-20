@@ -436,6 +436,8 @@ async function findFiles(kind) {
  * Drivers the Routes file puts on a route that has a route sheet, but who can't be emailed: they
  * are not in the Associate Data, or they are in it with no email address. One entry per driver.
  */
+let afterDropInModal = null; // set while a question that waits for a dropped file is open
+
 function driversWithoutEmail() {
   const byDriver = new Map();
   for (const r of S.distribution.routes) {
@@ -461,16 +463,27 @@ function showMissingEmails(onContinue = () => {}) {
   const a = S.associatesMeta;
   const drivers = a ? driversWithoutEmail() : [];
   if (!drivers.length) { onContinue(); return false; }
-  const load = async (how) => {
-    closeModal();
-    const before = a.importedAt;
-    await how();
+  // The question stays open until a new driver list is really loaded, so nobody loses their place.
+  const before = a.importedAt;
+  const loaded = () => {
+    if (!document.querySelector('.missing-emails')) { afterDropInModal = null; return; } // the question was closed some other way
     if (!S.associatesMeta || S.associatesMeta.importedAt === before) return; // nothing new was loaded
+    afterDropInModal = null;
+    closeModal();
     const left = driversWithoutEmail();
     if (left.length) toast(`The new Associate Data still has no email for ${plural(left.length, 'driver')}: ${left.map((d) => d.name).join(', ')}.`, 'warn', ['Add the email on the route with "Add email", or send that sheet another way.']);
     else toast('Every driver on today\'s routes now has an email address.', 'ok');
     onContinue();
   };
+  // Messages in the corner sit behind this question, so a miss is also said right here.
+  const note = h('div', { class: 'callout warn', hidden: true });
+  const load = async (how, missText) => {
+    note.hidden = true;
+    await how();
+    loaded();
+    if (document.querySelector('.missing-emails') && missText) { note.textContent = missText; note.hidden = false; }
+  };
+  afterDropInModal = loaded; // a file dropped on the window while this is open counts too
   showModal(h('div', { class: 'modal panel missing-emails', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'missingEmailsTitle' },
     h('h2', { id: 'missingEmailsTitle' }, drivers.length === 1 ? '1 driver has no email address' : `${drivers.length} drivers have no email address`),
     h('div', { class: 'modal-body' },
@@ -481,11 +494,13 @@ function showMissingEmails(onContinue = () => {}) {
           h('td', {}, d.name, d.transporterId ? h('div', { class: 'mono faint' }, d.transporterId) : null),
           h('td', {}, d.routes.join(', ')),
           h('td', {}, d.inList ? 'In your driver list, but with no email' : 'Not in your driver list'))))),
-      h('p', { class: 'muted', style: 'margin:0' }, 'Do you want to load a new Associate Data file first, or carry on without one? If you carry on, these drivers won\'t be emailed until you add an email for them.')),
+      h('p', { class: 'muted', style: 'margin:0' }, 'Do you want to load a new Associate Data file first, or carry on without one? If you carry on, these drivers won\'t be emailed until you add an email for them.'),
+      h('div', { class: 'drop-here' }, 'Drop a new Associate Data file here, or use a button below.'),
+      note),
     h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
-      h('button', { class: 'btn', onclick: () => { closeModal(); onContinue(); } }, 'Continue without'),
+      h('button', { class: 'btn', onclick: () => { afterDropInModal = null; closeModal(); onContinue(); } }, 'Continue without'),
       h('button', { class: 'btn', onclick: () => load(() => doImport('associates')) }, 'Import…'),
-      h('button', { class: 'btn primary', onclick: () => load(() => findFiles('associates')) }, 'Auto find new Associate Data'))));
+      h('button', { class: 'btn primary', onclick: () => load(() => findFiles('associates'), 'No new Associate Data file was found in your Downloads folder. Download it from Cortex, then click the button again.') }, 'Auto find new Associate Data'))));
   return true;
 }
 
@@ -1342,6 +1357,7 @@ document.addEventListener('drop', async (e) => {
   if (!paths.length) return;
   const r = await call('importPaths', paths);
   if (r.ok) for (const x of r.result) toast(x.message, 'ok', x.warnings || []);
+  if (afterDropInModal) afterDropInModal();
 });
 
 // ---------- updates ----------
