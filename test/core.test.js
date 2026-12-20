@@ -952,6 +952,16 @@ test('Service: finding files never uses yesterday\'s PDF or Routes file', async 
     assert.deepEqual(roster.imported.map((x) => x.fileName), ['AssociateData (1).csv']);
     const again = await sv.importFromFolder(dl, { kinds: ['associates'], now: tomorrow });
     assert.deepEqual([again.imported, again.already], [[], ['associates']]);
+    // The disk's clock can run a little ahead of the app's clock (seen on Windows). A file stamped a
+    // moment after it was loaded is still the same file, so it is not loaded a second time.
+    const ahead = path.join(dl, 'AssociateData (2).csv');
+    fs.writeFileSync(ahead, ASSOCIATES_CSV);
+    const soon = new Date(Date.now() + 800);
+    fs.utimesSync(ahead, soon, soon);
+    const first = await sv.importFromFolder(dl, { kinds: ['associates'], now: tomorrow });
+    assert.deepEqual(first.imported.map((x) => x.fileName), ['AssociateData (2).csv']);
+    const second = await sv.importFromFolder(dl, { kinds: ['associates'], now: tomorrow });
+    assert.deepEqual([second.imported, second.already], [[], ['associates']]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
