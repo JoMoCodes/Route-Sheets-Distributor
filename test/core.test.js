@@ -788,3 +788,86 @@ test('Associates: an email changed in the app is used, checked, and kept across 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Service: finds today\'s files in the Downloads folder by what is inside them', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const dl = path.join(dir, 'Downloads');
+    fs.mkdirSync(dl);
+    const now = new Date();
+    const noon = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+    const sv = new Service(new Store(path.join(dir, 'data')));
+
+    // Nothing useful yet: an unrelated PDF and spreadsheet, and a folder that only looks like a file.
+    fs.writeFileSync(path.join(dl, 'invoice.pdf'), await PDFDocument.create().then((d) => { d.addPage(); return d.save(); }));
+    fs.writeFileSync(path.join(dl, 'notes.csv'), 'a,b\n1,2\n');
+    fs.mkdirSync(path.join(dl, 'folder.pdf'));
+    let r = await sv.importFromFolder(dl, { now: noon });
+    assert.deepEqual(r.imported, []);
+    assert.deepEqual(r.missing, ['pdf', 'routes', 'associates']);
+
+    // The real files, with the kind of names browsers and Cortex give them.
+    fs.writeFileSync(path.join(dl, 'Scan 0042 (1).pdf'), pdfBuffer);
+    fs.writeFileSync(path.join(dl, 'Routes_XYZ1_2026-09-24_10_15 (PDT).csv'), ROUTES_CSV);
+    fs.writeFileSync(path.join(dl, 'AssociateData (3).csv'), ASSOCIATES_CSV);
+    r = await sv.importFromFolder(dl, { now: new Date(Date.now() + 1000) });
+    assert.deepEqual(r.imported.map((x) => [x.kind, x.fileName]), [
+      ['pdf', 'Scan 0042 (1).pdf'], ['routes', 'Routes_XYZ1_2026-09-24_10_15 (PDT).csv'], ['associates', 'AssociateData (3).csv']]);
+    assert.deepEqual(r.missing, []);
+    assert.equal(sv.run.id, 'XYZ1_2026-09-24_CYCLE1');
+    assert.equal(sv.run.routes.length, 7);
+    assert.ok(sv.store.getAssociates());
+
+    // Asking again loads nothing twice.
+    r = await sv.importFromFolder(dl, { now: new Date(Date.now() + 1000) });
+    assert.deepEqual(r.imported, []);
+    assert.deepEqual(r.already, ['pdf', 'routes', 'associates']);
+    assert.deepEqual(r.missing, []);
+
+    // No Associate Data file at all: the other two still load, and the miss is reported.
+    fs.rmSync(path.join(dl, 'AssociateData (3).csv'));
+    const fresh = new Service(new Store(path.join(dir, 'data2')));
+    r = await fresh.importFromFolder(dl, { now: new Date(Date.now() + 1000) });
+    assert.deepEqual(r.imported.map((x) => x.kind), ['pdf', 'routes']);
+    assert.deepEqual(r.missing, ['associates']);
+
+    // A missing folder gives a plain message instead of a crash.
+    await assert.rejects(sv.importFromFolder(path.join(dir, 'nope')), /Downloads folder/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Service: finding files never uses yesterday\'s PDF or Routes file', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const dl = path.join(dir, 'Downloads');
+    fs.mkdirSync(dl);
+    for (const [file, data] of [['old sheets.pdf', pdfBuffer], ['Routes_old.csv', ROUTES_CSV], ['AssociateData.csv', ASSOCIATES_CSV]]) {
+      fs.writeFileSync(path.join(dl, file), data);
+    }
+    const sv = new Service(new Store(path.join(dir, 'data')));
+    // The files were saved just now, so a day later they are yesterday's.
+    const tomorrow = new Date(Date.now() + 26 * 3600 * 1000);
+    const r = await sv.importFromFolder(dl, { now: tomorrow });
+    // With no driver list loaded at all, an older Associate Data file is still better than none.
+    assert.deepEqual(r.imported.map((x) => x.kind), ['associates']);
+    assert.deepEqual(r.missing, ['pdf', 'routes']);
+    assert.equal(sv.run.pdf, null);
+
+    // One file at a time: only that kind is looked for, and a miss is always reported.
+    const one = await sv.importFromFolder(dl, { kinds: ['pdf'], now: tomorrow });
+    assert.deepEqual([one.imported, one.already, one.missing], [[], [], ['pdf']]);
+    const today = await sv.importFromFolder(dl, { kinds: ['routes'] });
+    assert.deepEqual(today.imported.map((x) => x.kind), ['routes']);
+    assert.equal(sv.run.pdf, null, 'the PDF was not asked for');
+    // Asking for the Associate Data alone takes a newer file of any age.
+    fs.writeFileSync(path.join(dl, 'AssociateData (1).csv'), ASSOCIATES_CSV);
+    const roster = await sv.importFromFolder(dl, { kinds: ['associates'], now: tomorrow });
+    assert.deepEqual(roster.imported.map((x) => x.fileName), ['AssociateData (1).csv']);
+    const again = await sv.importFromFolder(dl, { kinds: ['associates'], now: tomorrow });
+    assert.deepEqual([again.imported, again.already], [[], ['associates']]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

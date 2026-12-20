@@ -116,7 +116,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .import-card.stale { border-color: color-mix(in srgb, var(--amber) 55%, var(--border)); }
 .import-card .stale-note { font-size: 13px; color: var(--amber); }
 .import-card .title-text { display: flex; align-items: center; gap: 8px; }
-.import-card .card-actions { margin-top: auto; }
+.import-card .card-actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+.find-files { display: flex; align-items: center; gap: 12px; margin: 12px 2px 0; font-size: 12.5px; }
+.find-files .btn { flex: none; }
 .help-btn { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: none; color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1; cursor: pointer; }
 .help-btn:hover, .help-btn:focus-visible { color: var(--accent); border-color: var(--accent); }
 .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 16px; }

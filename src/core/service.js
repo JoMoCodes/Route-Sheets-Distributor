@@ -51,6 +51,10 @@ function runLabel(run) {
   return [run.station, pretty, run.cycle].filter(Boolean).join(' · ');
 }
 
+// Finding the day's files in Downloads: skip huge files, and don't open more than a few of each type.
+const AUTO_FIND_MAX_BYTES = 100 * 1024 * 1024;
+const AUTO_FIND_MAX_TRIES = 8;
+
 /** Guesses what kind of file this is from its extension and headers. */
 async function detectKind(filePath, buffer) {
   const ext = path.extname(filePath).toLowerCase();
@@ -273,6 +277,97 @@ class Service {
       return { kind, message: `Read ${unique.length} route sheets from ${fileName}${failed ? ` — ${failed} did not pass the number check` : ' — all numbers check out'}.`, warnings };
     }
     throw new Error(`Unknown import kind ${kind}`);
+  }
+
+  /**
+   * Looks in a folder (the computer's Downloads folder) for the day's files and imports the newest
+   * one of each kind, so nobody has to pick or drag them. Files are recognised by what is inside
+   * them, not by their name: the route sheet PDF from Slack has no fixed name, and Cortex names
+   * its exports "Routes_….xlsx" and "AssociateData….csv" with extra bits that change.
+   *
+   * Only files saved today are used for the PDF and the Routes file, so yesterday's never slip in.
+   * Associate Data is taken when it was saved today, or at any age when none is loaded yet.
+   * A file is left alone when the one already loaded was imported after it was saved.
+   *
+   * A kind that can't be found never stops the others: it is only listed under `missing`
+   * (the screen words a missing Associate Data file gently when a driver list is already loaded).
+   * `kinds` limits the search to some kinds (one "Auto find" button per file). Asking for the
+   * Associate Data on its own takes the newest one of any age that is newer than what is loaded.
+   *
+   * @param {string} dir
+   * @param {{kinds?: string[], now?: Date}} [options]
+   * @returns {Promise<{folder:string, imported:object[], already:string[], missing:string[]}>}
+   */
+  async importFromFolder(dir, { kinds: only, now = new Date() } = {}) {
+    const kinds = ['pdf', 'routes', 'associates'].filter((k) => !only || only.includes(k));
+    const all = kinds.length === 3;
+    let names;
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      throw new Error(`Can't open the Downloads folder (${dir}). Use Import… or drag the files in instead.`);
+    }
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const files = [];
+    for (const name of names) {
+      const ext = path.extname(name).toLowerCase();
+      if (!['.pdf', '.xlsx', '.csv'].includes(ext) || name.startsWith('~$')) continue;
+      try {
+        const full = path.join(dir, name);
+        const st = fs.statSync(full);
+        if (!st.isFile() || !st.size || st.size > AUTO_FIND_MAX_BYTES) continue;
+        // A download's "created" time is when it landed here, even if the browser kept an older "modified" time.
+        files.push({ full, name, ext, time: Math.max(st.mtimeMs, st.birthtimeMs || 0) });
+      } catch { /* vanished or unreadable: skip it */ }
+    }
+    files.sort((a, b) => b.time - a.time);
+
+    const associates = this.store.getAssociates();
+    const loadedAt = {
+      pdf: this.run.pdf ? Date.parse(this.run.pdf.importedAt) : 0,
+      routes: this.run.routesFile ? Date.parse(this.run.routesFile.importedAt) : 0,
+      associates: associates ? Date.parse(associates.importedAt) : 0,
+    };
+    const since = { pdf: dayStart, routes: dayStart, associates: associates && all ? dayStart : 0 };
+    const found = {};
+    const tried = { '.pdf': 0, '.xlsx': 0, '.csv': 0 };
+    const read = (f) => { try { return fs.readFileSync(f.full); } catch { return null; } };
+    /** Settles one kind with this file: imports it, or notes that it is already loaded. False when it is not that kind of file. */
+    const take = async (kind, f, buffer) => {
+      if (Math.floor(f.time) <= loadedAt[kind]) { found[kind] = { already: true }; return true; }
+      try {
+        found[kind] = { ...(await this.importFile(f.full, buffer, kind)), fileName: f.name };
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // PDFs first, like a drop, so the Routes file lands in the same run.
+    for (const kind of kinds) {
+      for (const f of files) {
+        if (found[kind]) break;
+        if (f.time < since[kind]) break;
+        if (kind === 'pdf' ? f.ext !== '.pdf' : f.ext === '.pdf') continue;
+        if (kind === 'associates' && f.ext !== '.csv') continue;
+        if (f.used || tried[f.ext] >= AUTO_FIND_MAX_TRIES) continue;
+        const buffer = read(f);
+        if (!buffer) continue;
+        if (f.ext === '.csv') {
+          const isKind = await detectKind(f.full, buffer).then((k) => k === kind, () => false);
+          if (!isKind) continue;
+        }
+        tried[f.ext]++;
+        if (await take(kind, f, buffer)) f.used = true;
+      }
+    }
+
+    return {
+      folder: dir,
+      imported: kinds.filter((k) => found[k] && !found[k].already).map((k) => found[k]),
+      already: kinds.filter((k) => found[k] && found[k].already),
+      missing: kinds.filter((k) => !found[k]),
+    };
   }
 
   /** Drops decisions that no longer make sense after a re-import (e.g. a chosen driver left the route). */

@@ -123,6 +123,8 @@ function registerIpc() {
     return results;
   });
 
+  handle('importDownloads', (kind) => service.importFromFolder(app.getPath('downloads'), { kinds: kind ? [kind] : undefined }));
+
   handle('setDecision', (routeCode, decision) => service.setDecision(routeCode, decision));
   handle('acceptSuggestions', () => service.acceptSuggestions());
   handle('setWavePad', (waveTime, pad) => service.setWavePad(waveTime, pad));

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   state: call('state'),
   import: call('import'),
   importPaths: call('importPaths'),
+  importDownloads: call('importDownloads'),
   pathForFile: (file) => webUtils.getPathForFile(file),
   setDecision: call('setDecision'),
   acceptSuggestions: call('acceptSuggestions'),

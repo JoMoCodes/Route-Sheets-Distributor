@@ -58,6 +58,8 @@ You can skip this: the copy and draft buttons below work without it.
 
 **Shortcut:** drag all the files onto the app window at once.
 
+**Even quicker:** click **Auto find all**. The app looks in your **Downloads** folder and loads the files you downloaded today. Each box also has its own **Auto find** button for just that file. If a file isn't there, the others still load and the app tells you what it couldn't find.
+
 ### Step 3: Check the Distribute page
 
 The boxes along the top count everything up for you. Then work down the page:
