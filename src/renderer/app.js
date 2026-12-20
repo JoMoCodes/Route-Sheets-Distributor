@@ -394,9 +394,10 @@ function settleSend(w) {
 }
 
 /**
- * Before "Email all" sends anything, lists every wave with the pad its emails will show, in big
- * blue boxes, so a pad typed in the wrong box is caught before drivers get it. Waves without a
- * pad, and a pad typed for more than one wave, are called out in amber.
+ * Before "Email all" sends anything, lists every wave with a box for the pad its emails will show,
+ * so a missing pad is typed right here and a pad in the wrong box is caught before drivers get it.
+ * The main button stays off until every wave has a pad; "Send without pads" is the way around it.
+ * A pad typed for more than one wave is called out in amber.
  */
 function showPadCheck(plan, send) {
   if (!plan.total) return toast(plan.alreadySent ? 'Every route sheet that is ready is already marked as sent.' : 'No route sheets are ready to email.', 'warn');
@@ -404,28 +405,92 @@ function showPadCheck(plan, send) {
     plan.alreadySent ? `${plan.alreadySent} already marked as sent` : null,
     plan.cantSend ? `${plan.cantSend} with no usable email address` : null,
   ].filter(Boolean);
-  const shared = plan.waves.filter((w) => w.sharedPad);
-  const warnings = [
-    plan.missingPads ? `${plural(plan.missingPads, 'route sheet')} will go out with no pad.` : null,
-    shared.length ? `Pad ${[...new Set(shared.map((w) => w.pad))].join(', ')} is typed for more than one wave. Check that's right.` : null,
-  ].filter(Boolean);
-  const row = (w) => h('tr', { class: !w.pad || w.sharedPad ? 'pad-check-warn' : '' },
-    h('td', { class: 'pad-check-wave' }, w.waveTime || 'No wave time'),
-    h('td', {}, w.pad ? h('span', { class: 'pad-check-pad' }, w.pad) : h('span', { class: 'pad-check-none' }, 'No pad')),
-    h('td', { class: 'muted' }, plural(w.routes.length, 'route'), h('div', { class: 'pad-check-routes' }, w.routes.join(', '))));
-  showModal(h('div', { class: 'modal panel pad-check', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'padCheckTitle' },
-    h('h2', { id: 'padCheckTitle' }, 'Check the pads before sending'),
+  const saved = new Map(plan.waves.map((w) => [w, w.pad || '']));
+  const typed = (w) => (w.input ? w.input.value.replace(/\s+/g, ' ').trim() : '');
+  /** Keeps what was typed, so it is there on the Distribute page too, even if this window is closed. */
+  const save = async (w) => {
+    const value = typed(w);
+    if (!w.input || value === saved.get(w)) return true;
+    saved.set(w, value);
+    const r = await api.setWavePad(w.waveTime, value);
+    if (r.state) S = r.state;
+    if (!r.ok) toast(r.error, 'error');
+    render();
+    return r.ok;
+  };
+  const title = h('h2', { id: 'padCheckTitle' });
+  const intro = h('p', { style: 'margin:0' });
+  const warn = h('div', { class: 'callout warn' });
+  const without = h('button', { class: 'btn' }, 'Send without pads');
+  const go2 = h('button', { class: 'btn primary' });
+  const start = async () => {
+    for (const w of plan.waves) if (!(await save(w))) return;
+    closeModal();
+    send();
+  };
+  without.addEventListener('click', start);
+  go2.addEventListener('click', start);
+  const refresh = () => {
+    const pads = plan.waves.filter((w) => w.input).map(typed);
+    const missing = plan.waves.filter((w) => w.input && !typed(w));
+    const noWave = plan.waves.filter((w) => !w.input).reduce((n, w) => n + w.routes.length, 0);
+    const shared = [...new Set(pads.filter((p, i) => p && pads.indexOf(p) !== i))];
+    for (const w of plan.waves) {
+      if (!w.input) continue;
+      const dup = shared.includes(typed(w));
+      w.input.className = `pad-input pad-check-input ${typed(w) ? 'set' : 'missing'}`;
+      w.row.className = dup ? 'pad-check-warn' : '';
+    }
+    title.textContent = missing.length ? 'Type the pads before sending' : 'Check the pads before sending';
+    intro.textContent = missing.length
+      ? 'Every driver in a wave sees the same pad on their email. Type the pad for each wave here.'
+      : 'Every driver in a wave sees the same pad on their email. Make sure each wave has the pad you meant.';
+    const lines = [
+      missing.length === pads.length && pads.length ? 'No pads typed yet. Type a pad for each wave to send.'
+        : missing.length ? `${plural(missing.length, 'wave')} still ${missing.length === 1 ? 'needs' : 'need'} a pad.` : null,
+      noWave ? `${plural(noWave, 'route sheet')} with no wave time will go out with no pad.` : null,
+      shared.length ? `Pad ${shared.join(', ')} is typed for more than one wave. Check that's right.` : null,
+    ].filter(Boolean);
+    warn.hidden = !lines.length;
+    warn.replaceChildren(h('div', {}, lines.map((l) => h('div', {}, l))));
+    without.hidden = !missing.length;
+    go2.disabled = !!missing.length;
+    go2.textContent = missing.length ? 'Type the pads to send' : `Pads are right, send ${plural(plan.total, 'email')}`;
+  };
+  const row = (w) => {
+    if (w.waveTime) {
+      w.input = h('input', { type: 'text', maxLength: 10, placeholder: '?', value: w.pad || '', 'aria-label': `Pad for the ${w.waveTime} wave`,
+        oninput: refresh,
+        onchange: () => save(w),
+        onkeydown: (e) => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault(); // or the same key press would also press the button it lands on
+          const next = plan.waves.find((x) => x.input && !typed(x));
+          if (next) next.input.focus(); else go2.focus();
+        } });
+    }
+    w.row = h('tr', {},
+      h('td', { class: 'pad-check-wave' }, w.waveTime || 'No wave time'),
+      h('td', {}, w.input || h('span', { class: 'pad-check-none' }, 'No pad')),
+      h('td', { class: 'muted' }, plural(w.routes.length, 'route'), h('div', { class: 'pad-check-routes' }, w.routes.join(', '))));
+    return w.row;
+  };
+  const dialog = h('div', { class: 'modal panel pad-check', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'padCheckTitle' },
+    title,
     h('div', { class: 'modal-body' },
-      h('p', { style: 'margin:0' }, `Every driver in a wave sees the same pad on their email. Make sure each wave has the pad you meant.`),
+      intro,
       h('table', { class: 'data pad-check-table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Wave'), h('th', {}, 'Pad #'), h('th', {}, 'Route sheets'))),
         h('tbody', {}, plan.waves.map(row))),
-      warnings.length ? h('div', { class: 'callout warn' }, h('div', {}, warnings.map((w) => h('div', {}, w)))) : null,
+      warn,
       h('p', { class: 'muted', style: 'margin:0' }, `Each driver gets their own email from ${plan.fromAddress} with their route sheet and its PDF page.`
         + (left.length ? ` Left out: ${left.join(', ')}.` : ''))),
-    h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
-      h('button', { class: 'btn', onclick: () => { closeModal(); go('distribute'); setTimeout(() => { const el = document.querySelector('.waves'); if (el) el.scrollIntoView({ block: 'center' }); }, 0); } }, 'Change pads'),
-      h('button', { class: 'btn primary', onclick: () => { closeModal(); send(); } }, `Pads are right, send ${plural(plan.total, 'email')}`))));
+    h('div', { class: 'toolbar', style: 'justify-content:flex-end' }, without, go2));
+  refresh();
+  showModal(dialog);
+  // Start in the first empty box, so the pads can be typed straight away.
+  const first = plan.waves.find((w) => w.input && !typed(w));
+  if (first) first.input.focus();
 }
 
 async function sendOne(routeCode) {

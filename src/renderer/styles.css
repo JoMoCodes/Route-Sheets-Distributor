@@ -438,3 +438,9 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
 .send-need-wave { font-size: 12px; color: var(--faint); margin-top: 2px; }
 .send-need-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 55%; }
 .send-needs ~ .send-list { max-height: 190px; }
+
+/* Pad boxes inside the "Check the pads" window */
+.pad-check-input { width: 96px; font-size: 22px; font-weight: 800; padding: 6px 8px; border-radius: 8px; border: 2px solid var(--border); background: var(--panel); }
+.pad-check-input.set { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.pad-check-input.missing { border-color: var(--amber); }
+.pad-check [hidden] { display: none; }
