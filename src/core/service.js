@@ -393,9 +393,15 @@ class Service {
     const read = (f) => { try { return fs.readFileSync(f.full); } catch { return null; } };
     /** Settles one kind with this file: imports it, or notes that it is already loaded. False when it is not that kind of file. */
     const take = async (kind, f, buffer) => {
-      if (Math.floor(f.time) <= loadedAt[kind]) { found[kind] = { already: true }; return true; }
+      // The very file loaded last time is never "newer". Comparing clock times alone is not enough:
+      // the disk's clock (the file's time) can run a few milliseconds ahead of the app's clock (the
+      // time it was loaded), mostly on Windows, which made the same file load twice.
+      const last = this.autoFound && this.autoFound[kind];
+      const sameFile = last && loadedAt[kind] && last.full === f.full && last.time === f.time && f.time - loadedAt[kind] < 5000;
+      if (sameFile || Math.floor(f.time) <= loadedAt[kind]) { found[kind] = { already: true }; return true; }
       try {
         found[kind] = { ...(await this.importFile(f.full, buffer, kind)), fileName: f.name };
+        this.autoFound = { ...this.autoFound, [kind]: { full: f.full, time: f.time } };
         return true;
       } catch {
         return false;
