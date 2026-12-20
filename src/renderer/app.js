@@ -1438,7 +1438,7 @@ function viewHelp() {
         ['Changes happen right away, and the app remembers them.'],
         [{ b: 'High contrast' }, ' makes gray text and borders darker (or brighter in Dark), so they\'re easier to read.'],
         [{ b: 'Light' }, ' colors are often easier to read in a bright room.'],
-        [{ b: 'Frosted' }, ' lets your desktop\'s colors show softly through the window. It works in Dark and Light, and needs Windows 11. The ', { b: 'Change Appearance' }, ' button at the bottom-left does the same thing.'],
+        [{ b: 'Frosted' }, ' makes the window see-through, so you see a blur of what is behind it. The boxes stay solid so they are easy to read. It works in Dark and Light, and needs Windows 11. The ', { b: 'Change Appearance' }, ' button at the bottom-left does the same thing.'],
         ['Shortcut: hold ', { b: 'Ctrl' }, ' and press ', { b: '+' }, ' to make everything bigger, or ', { b: '−' }, ' to make it smaller. ', { b: 'Ctrl' }, ' and ', { b: '0' }, ' goes back to normal.'],
         ['You can also hold ', { b: 'Ctrl' }, ' and roll the mouse wheel.'],
         ['The ', { b: 'A−' }, ' and ', { b: 'A+' }, ' buttons at the bottom-left work on every page.'],
@@ -1873,7 +1873,7 @@ function applyDisplay(d) {
   document.documentElement.dataset.contrast = ui.display.contrast;
   document.documentElement.dataset.frosted = ui.display.frostedOn ? 'on' : 'off';
   $('appearanceToggle').setAttribute('aria-pressed', String(ui.display.frosted));
-  $('appearanceToggle').title = ui.display.frosted ? 'The frosted look is on. Click for the plain look.' : 'Click for the frosted look, where your desktop\'s colors show softly through the window.';
+  $('appearanceToggle').title = ui.display.frosted ? 'The frosted look is on. Click for the plain look.' : 'Click for the frosted look, where you see a blur of what is behind the window.';
   $('themeToggle').textContent = ui.display.theme === 'dark' ? '☀  Light mode' : '☾  Dark mode';
   renderTextSizeBox();
 }
@@ -1893,7 +1893,7 @@ async function setFrosted(on) {
   if (!on) toast('Plain look is on.');
   else if (!d.frostedAvailable) toast('The frosted look needs Windows 11. This computer keeps the plain look.', 'warn');
   else if (!d.frostedOn) toast('The frosted look stays off while High contrast is on. Turn off High contrast on the How to use page to see it.', 'warn');
-  else toast('Frosted look is on. Your desktop\'s colors now show softly through the window.', 'ok');
+  else toast('Frosted look is on. You now see a blur of what is behind the window.', 'ok');
 }
 
 const textSizeIndex = () => Math.max(0, ui.display.textSizes.findIndex((t) => t.id === ui.display.textSize));
