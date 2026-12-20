@@ -1,4 +1,6 @@
 'use strict';
+// When the app's own code began to run, for the record of how long the app takes to open.
+const launch = { codeStart: Date.now(), windowMade: null, recorded: false };
 const electron = require('electron');
 const { app, BrowserWindow, ipcMain, dialog, clipboard, shell, nativeTheme, safeStorage } = electron;
 const fs = require('fs');
@@ -10,6 +12,7 @@ const { loadGoogleConfig } = require('./core/googleConfig');
 const { safeFileName } = require('./core/exporter');
 const { notesBetween } = require('./core/releaseNotes');
 const { TEXT_SIZES, normalizeDisplay, zoomFor, stepTextSize } = require('./core/display');
+const launchLog = require('./core/launchLog');
 const updater = require('./updater');
 
 let win;
@@ -35,6 +38,7 @@ function createWindow() {
       sandbox: true,
     },
   });
+  if (!launch.windowMade) launch.windowMade = Date.now();
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   // Links never open inside the app window.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -87,17 +91,33 @@ async function copyRich(html, text) {
   }
 }
 
-/** Wraps a handler so errors come back to the renderer as { error } instead of rejecting. */
-function handle(channel, fn) {
+/**
+ * Wraps a handler so errors come back to the renderer as { error } instead of rejecting.
+ * Every answer carries the app's fresh state, which means reading the saved data again.
+ */
+function handle(channel, fn, { withState = true } = {}) {
   ipcMain.handle(channel, async (_e, ...args) => {
+    const state = () => (withState ? { state: service.state() } : {});
     try {
       const result = await fn(...args);
-      return { ok: true, result, state: service.state() };
+      return { ok: true, result, ...state() };
     } catch (err) {
       console.error(channel, err);
-      return { ok: false, error: err.message || String(err), state: service.state() };
+      return { ok: false, error: err.message || String(err), ...state() };
     }
   });
+}
+
+/** For questions that neither change nor show the saved data, so there is no need to read it again. */
+const handleLight = (channel, fn) => handle(channel, fn, { withState: false });
+
+/** Notes how long this launch took, once, when the window says its first screen is drawn. */
+function recordLaunch() {
+  if (launch.recorded) return;
+  launch.recorded = true;
+  let processStart = null;
+  try { processStart = process.getCreationTime(); } catch { /* not known on this system */ }
+  launchLog.record(store.dir, { processStart, codeStart: launch.codeStart, windowMade: launch.windowMade, screenDrawn: Date.now() }, app.getVersion());
 }
 
 function registerIpc() {
@@ -262,8 +282,8 @@ function registerIpc() {
     nativeTheme.themeSource = theme === 'light' ? 'light' : 'dark';
     return theme;
   });
-  handle('getTheme', () => store.getSettings().theme || 'dark');
-  handle('display', () => ({ ...display(), textSizes: TEXT_SIZES }));
+  handleLight('getTheme', () => store.getSettings().theme || 'dark');
+  handleLight('display', () => ({ ...display(), textSizes: TEXT_SIZES }));
   handle('setDisplay', (patch) => setDisplay(patch));
   handle('openDataFolder', () => shell.openPath(store.dir));
   handle('openOutputFolder', async () => {
@@ -281,11 +301,14 @@ function registerIpc() {
     if (r.canceled || !r.filePaths[0]) return null;
     return service.setOutputDir(r.filePaths[0]);
   });
-  handle('newDayCheck', () => service.newDayCheck());
+  handleLight('newDayCheck', () => service.newDayCheck());
   handle('clearPreviousRuns', () => service.clearPreviousRuns());
-  handle('whatsNewOnStart', () => service.whatsNewOnStart(app.getVersion()));
-  handle('releaseNotes', () => notesBetween('0.0.0', app.getVersion()));
-  handle('appInfo', () => ({ version: app.getVersion(), update: updater.getStatus() }));
+  handleLight('whatsNewOnStart', () => service.whatsNewOnStart(app.getVersion()));
+  handleLight('releaseNotes', () => notesBetween('0.0.0', app.getVersion()));
+  handleLight('appInfo', () => ({ version: app.getVersion(), update: updater.getStatus() }));
+  handleLight('launchDone', () => recordLaunch());
+  handleLight('launchTimes', () => launchLog.read(store.dir));
+  handleLight('copyLaunchTimes', () => clipboard.writeText(launchLog.asText(launchLog.read(store.dir))));
   handle('checkForUpdates', () => updater.check());
   handle('installUpdate', () => updater.install());
 }

@@ -2,10 +2,11 @@
 // Produces the files that leave the app: a one-page PDF per route (cut from the original PDF,
 // byte-for-byte the same page) and .eml email drafts that Outlook opens ready to send.
 
-const { PDFDocument } = require('pdf-lib');
 const { renderEmailHtml, renderEmailText, subjectFor } = require('./emailRender');
 
 async function extractPages(pdfBuffer, pageNumbers) {
+  // Loaded here, not when the app opens: it is big and only needed once a PDF page is cut out.
+  const { PDFDocument } = require('pdf-lib');
   const src = await PDFDocument.load(pdfBuffer, { updateMetadata: false });
   const out = await PDFDocument.create();
   const pages = await out.copyPages(src, pageNumbers.map((n) => n - 1));
