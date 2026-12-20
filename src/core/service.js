@@ -11,7 +11,7 @@ const { renderEmailHtml, subjectFor, esc } = require('./emailRender');
 const mailer = require('./mailer');
 const googleAuth = require('./googleAuth');
 const gmailApi = require('./gmailApi');
-const { privacyPolicyUrl } = require('./googleConfig');
+const { privacyPolicyUrl, SUPPORT_EMAIL, ACCESS_REQUEST_URL } = require('./googleConfig');
 const { compareVersions, notesBetween } = require('./releaseNotes');
 
 const DRAFT_ID = 'draft';
@@ -129,6 +129,11 @@ class Service {
     this.googleAccess = null;
     this.googleSignInAbort = null;
     this.sending = false;
+    // Email must be set up before the app can be used. Anyone who already had it working when
+    // this rule arrived (or whose Google sign-in merely ran out) is never shown the set-up screen.
+    if (!store.getSettings().emailSetupDone && (!this.emailProblem() || this.googleAccount())) {
+      store.setSettings({ emailSetupDone: true });
+    }
     // Reopen the last run only if it is for today; older runs stay available under History.
     const last = store.getSettings().lastRunId;
     const run = last && store.loadRun(last);
@@ -247,7 +252,7 @@ class Service {
         wavePads: this.wavePads(),
       },
       distribution: this.distribution(),
-      email: { problem: this.emailProblem(), method: this.emailMethod(), fromAddress: this.emailSender(), sending: this.sending, unsent: this.unsentRoutes().length },
+      email: { problem: this.emailProblem(), setupRequired: this.emailSetupRequired(), method: this.emailMethod(), fromAddress: this.emailSender(), sending: this.sending, unsent: this.unsentRoutes().length },
     };
   }
 
@@ -690,6 +695,85 @@ class Service {
     return mailer.validateConfig(config, password);
   }
 
+  // ---------- email must be set up before first use ----------
+
+  /** True until email has been set up once on this computer. The app shows only the set-up screen until then. */
+  emailSetupRequired() {
+    return !this.store.getSettings().emailSetupDone;
+  }
+
+  /** Email is set up: let the person into the app. They chose their way of sending just now, so the offer to switch is not shown. */
+  finishEmailSetup() {
+    this.store.setSettings({ emailSetupDone: true, googleOfferSeen: true });
+  }
+
+  /** For a computer that can't store a password or sign-in at all: lets the person in without email. */
+  skipEmailSetup() {
+    if (this.secrets && this.secrets.available()) throw new Error('Set up your email first. Sign in with Google or use an App Password.');
+    this.finishEmailSetup();
+    return true;
+  }
+
+  /**
+   * The App Password way on the set-up screen: saves the address and password, then signs in to
+   * the mail server to prove they work. A password that is refused is not kept, so the set-up
+   * screen stays until one works.
+   */
+  async checkEmailSetup(input = {}) {
+    const fromAddress = String(input.fromAddress || '').trim();
+    const password = String(input.password || '').trim();
+    if (!mailer.isEmail(fromAddress)) throw new Error('Type the Gmail address you want to send from.');
+    if (!password) throw new Error('Paste the 16-letter App Password from Google.');
+    this.saveEmailSettings({ ...this.emailConfig(), fromAddress, password });
+    try {
+      const problem = this.emailProblem();
+      if (problem) throw new Error(problem);
+      const session = await mailer.openSession(this.emailConfig(), this.emailPassword(), this.createTransport);
+      session.close();
+    } catch (err) {
+      this.store.setSettings({ emailPassword: '' });
+      throw err;
+    }
+    this.finishEmailSetup();
+    return this.emailSettings();
+  }
+
+  /**
+   * The one-time offer, for people who already send with an App Password, to switch to Sign in
+   * with Google. Returns { sender } the first time it applies and null ever after.
+   */
+  googleOffer() {
+    const settings = this.store.getSettings();
+    if (settings.googleOfferSeen || this.emailSetupRequired()) return null;
+    if (!this.googleAvailable() || this.emailMethod() !== 'smtp' || this.emailProblem()) return null;
+    this.store.setSettings({ googleOfferSeen: true });
+    return { sender: this.emailSender() };
+  }
+
+  /**
+   * Asks us to add a Gmail address to the people who may use Sign in with Google while Google is
+   * still approving it. The request goes to the app's website, which emails it to support.
+   */
+  async requestGoogleAccess(email, appVersion = '') {
+    const address = String(email || '').trim();
+    if (!mailer.isEmail(address)) throw new Error('Type the Gmail address you want to sign in with.');
+    const cantSend = `The request could not be sent. Email ${SUPPORT_EMAIL} with your Gmail address and we will add you.`;
+    let res;
+    try {
+      res = await this.fetch(ACCESS_REQUEST_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: address, appVersion: String(appVersion || '') }),
+      });
+    } catch {
+      throw new Error(`${cantSend} (Check your internet connection.)`);
+    }
+    if (!res.ok) throw new Error(cantSend);
+    const request = { email: address, at: new Date().toISOString() };
+    this.store.setSettings({ googleAccessRequest: request });
+    return request;
+  }
+
   emailSettings() {
     const account = this.googleAccount();
     const canStore = !!(this.secrets && this.secrets.available());
@@ -706,7 +790,9 @@ class Service {
         email: account ? account.email : '',
         expired: !!(account && account.expired),
         privacyUrl: privacyPolicyUrl(),
+        accessRequest: this.store.getSettings().googleAccessRequest || null,
       },
+      supportEmail: SUPPORT_EMAIL,
     };
   }
 
@@ -729,6 +815,7 @@ class Service {
       const r = await googleAuth.signIn({ ...this.google, openBrowser: this.openBrowser, fetch: this.fetch, signal: abort.signal });
       this.store.setSettings({ googleAccount: { email: r.email }, googleRefreshToken: this.secrets.encrypt(r.refreshToken) });
       this.googleAccess = { token: r.accessToken, expiresAt: r.expiresAt };
+      this.finishEmailSetup();
       // Switching to a different Google account: the old account should forget the app. (Not done for
       // the same account, where revoking the old sign-in would also end the new one.)
       if (oldToken && before && before.email.toLowerCase() !== r.email.toLowerCase()) await googleAuth.revokeToken({ token: oldToken, fetch: this.fetch });

@@ -450,16 +450,43 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
 .pad-check-input.missing { border-color: var(--amber); }
 .pad-check [hidden] { display: none; }
 
+/* Set up email first: covers the whole app until email is set up once */
+.setup { position: fixed; inset: 0; z-index: 55; background: var(--bg); display: flex; flex-direction: column; align-items: center; overflow-y: auto; padding: 28px 24px 40px; }
+.setup[hidden] { display: none; }
+.setup a { color: var(--accent); }
+.setup-brand { align-self: flex-start; display: flex; gap: 10px; align-items: center; }
+.setup-card { width: min(560px, 100%); flex: none; margin-top: 26px; padding: 30px 32px; display: flex; flex-direction: column; gap: 16px; box-shadow: var(--shadow); }
+.setup-card h2 { font-size: 24px; }
+.setup-card p { margin: 0; }
+.setup-step { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); font-weight: 700; }
+.setup-sender { color: var(--text); word-break: break-all; }
+.setup-google { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 18px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.setup-google .google-btn { height: 46px; padding: 0 18px; font-size: 15px; }
+.setup-or { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 12.5px; }
+.setup-or::before, .setup-or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.setup-alt { border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; }
+.setup-alt summary { cursor: pointer; font-weight: 600; }
+.setup-alt .form { padding: 14px 0 0; }
+.setup-actions { display: flex; justify-content: flex-end; }
+.setup-foot { flex: none; color: var(--faint); font-size: 12.5px; text-align: center; margin-top: 16px; max-width: 560px; }
+.btn.big { padding: 10px 20px; font-size: 15px; }
+.done-mark { width: 56px; height: 56px; border-radius: 50%; background: var(--green-bg); color: var(--green); display: grid; place-items: center; font-size: 30px; font-weight: 800; }
+/* "Not an approved user yet?" (set-up screen, Email settings and the offer pop-up) */
+.access-box { align-self: stretch; display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.access-box b { color: var(--text); }
+.access-row { display: flex; gap: 8px; }
+.access-row .input { flex: 1; }
+.access-sent b { color: var(--green); }
 /* Frosted look (Windows 11): the window background is see-through, so the page lets it show and
    panels become a thin tinted layer. Pop-ups keep a solid back so they are always easy to read. */
 [data-frosted="on"], [data-frosted="on"] body { background: transparent; }
 [data-frosted="on"][data-theme="dark"] {
   --bg: transparent; --panel: rgba(255, 255, 255, .055); --panel-2: rgba(255, 255, 255, .07); --panel-3: rgba(255, 255, 255, .12);
-  --border: rgba(255, 255, 255, .11); --muted: #aab4c2; --faint: #808b9a; --solid: #1e232c; --veil: rgba(0, 0, 0, .35);
+  --border: rgba(255, 255, 255, .11); --muted: #aab4c2; --faint: #808b9a; --solid: #1e232c; --plain: #0e1218; --veil: rgba(0, 0, 0, .35);
 }
 [data-frosted="on"][data-theme="light"] {
   --bg: transparent; --panel: rgba(255, 255, 255, .68); --panel-2: rgba(255, 255, 255, .55); --panel-3: rgba(20, 30, 45, .08);
-  --border: rgba(20, 30, 45, .13); --muted: #4b5664; --faint: #6f7a89; --solid: #fafbfd; --veil: rgba(20, 30, 45, .2);
+  --border: rgba(20, 30, 45, .13); --muted: #4b5664; --faint: #6f7a89; --solid: #fafbfd; --plain: #f3f5f8; --veil: rgba(20, 30, 45, .2);
 }
 [data-frosted="on"] .sidebar, [data-frosted="on"] .topbar, [data-frosted="on"] .sheet-list, [data-frosted="on"] .detail-head { background: transparent; }
 [data-frosted="on"][data-theme="light"] .nav-item:hover, [data-frosted="on"][data-theme="light"] .ghost:hover { background: rgba(20, 30, 45, .05); }
@@ -468,3 +495,5 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
 [data-frosted="on"] .send-fly svg { fill: var(--solid); }
 [data-frosted="on"] .sum-table th { background: transparent; }
 [data-frosted="on"] .modal-backdrop, [data-frosted="on"] .drop-overlay { background: var(--veil); }
+/* The full-window "Set up your email" page covers the app, so it keeps a solid back. */
+[data-frosted="on"] .setup { background: var(--plain); }
