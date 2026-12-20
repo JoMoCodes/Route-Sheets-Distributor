@@ -22,7 +22,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---------- state ----------
 let S = null;
-const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
+const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], launchTimes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', textSizes: [] } };
 
 // The "set up your email first" screen and the "ask to be added" box (see the section near Email settings).
 ui.setup = { from: '', password: '', apOpen: false, checking: false, error: '', done: false, testing: false, tested: '' };
@@ -1237,11 +1237,35 @@ function viewFeatures() {
   const notes = ui.releaseNotes;
   return h('div', { class: 'features-view' },
     h('div', { class: 'section-head' }, h('div', {}, h('h2', {}, 'Features log'), h('p', {}, 'What changed in each version of the app, newest first.'))),
+    launchTimesPanel(),
     notes.length
       ? notes.map((n) => h('div', { class: 'panel release-card' },
         h('div', { class: 'release-head' }, h('h3', {}, `Version ${n.version}`), n.version === appVersion ? badge('Installed', 'blue') : null),
         h('ul', {}, n.items.map((i) => h('li', {}, i)))))
       : h('div', { class: 'panel empty' }, 'No changes to show.'));
+}
+
+const fmtSecs = (ms) => (ms == null ? '–' : `${(ms / 1000).toFixed(1)} s`);
+
+/** How long the app took to open the last few times, split into three parts, to explain slow launches. */
+function launchTimesPanel() {
+  const list = ui.launchTimes.slice(0, 10);
+  if (!list.length) return null;
+  return h('div', { class: 'panel release-card' },
+    h('div', { class: 'release-head' }, h('h3', {}, 'How fast the app opens'),
+      h('button', { class: 'btn small', style: 'margin-left:auto', onclick: async () => {
+        const r = await api.copyLaunchTimes();
+        toast(r.ok ? 'Copied. Paste it into a message to share it.' : r.error, r.ok ? 'ok' : 'error');
+      } }, 'Copy')),
+    h('p', { class: 'muted', style: 'margin:6px 0 10px' }, 'The last times you opened the app, newest first. If the app feels slow to open, click Copy and send this to whoever looks after the app.'),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'data' },
+      h('thead', {}, h('tr', {}, ['Opened', 'Total', 'Windows starting the app', 'App getting ready', 'Showing the screen'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, list.map((e) => h('tr', {},
+        h('td', {}, fmtDateTime(e.at), e.newVersion ? h('div', { class: 'faint', style: 'font-size:12px;margin-top:3px' }, `First time opening ${e.version}`) : null),
+        h('td', {}, h('b', {}, fmtSecs(e.total))),
+        h('td', {}, fmtSecs(e.before)),
+        h('td', {}, fmtSecs(e.setup)),
+        h('td', {}, fmtSecs(e.screen))))))));
 }
 
 // ---------- How to use ----------
@@ -2011,6 +2035,12 @@ api.onEmailProgress((p) => {
   const r = await api.state();
   S = r.state;
   render();
+  // Once the first screen has really been drawn, note how long opening the app took.
+  requestAnimationFrame(() => setTimeout(async () => {
+    await api.launchDone();
+    const times = await api.launchTimes();
+    if (times.ok) ui.launchTimes = times.result;
+  }, 0));
   const notes = await api.releaseNotes();
   if (notes.ok) ui.releaseNotes = notes.result;
   const news = await api.whatsNewOnStart();

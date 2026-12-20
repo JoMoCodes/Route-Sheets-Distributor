@@ -1059,3 +1059,30 @@ test('Service: Auto find uses the copy with the highest number in brackets', asy
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('launch times are split into three parts and only the newest are kept', () => {
+  const launchLog = require('../src/core/launchLog');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-launch-'));
+  try {
+    assert.deepEqual(launchLog.read(dir), []);
+    const t = Date.parse('2026-12-20T15:00:00Z');
+    const first = launchLog.record(dir, { processStart: t, codeStart: t + 1500, windowMade: t + 1900, screenDrawn: t + 2400 }, '1.5.9');
+    assert.deepEqual({ ...first[0], at: undefined }, { at: undefined, version: '1.5.9', newVersion: true, before: 1500, setup: 400, screen: 500, total: 2400 });
+
+    // The same version again is not a "new version" launch; an unknown start time leaves that part out.
+    const second = launchLog.record(dir, { processStart: null, codeStart: t + 1500, windowMade: t + 1900, screenDrawn: t + 2400 }, '1.5.9');
+    assert.equal(second.length, 2);
+    assert.equal(second[0].newVersion, false);
+    assert.equal(second[0].before, null);
+    assert.equal(second[0].total, 900);
+    assert.match(launchLog.asText(second), /total 0\.9 s \| Windows starting the app \? \| app getting ready 0\.4 s \| showing the screen 0\.5 s/);
+
+    for (let i = 0; i < launchLog.KEEP + 5; i++) launchLog.record(dir, { processStart: t, codeStart: t + 1, windowMade: t + 2, screenDrawn: t + 3 }, '1.6.0');
+    assert.equal(launchLog.read(dir).length, launchLog.KEEP);
+    // A damaged file is treated as empty instead of stopping the app.
+    fs.writeFileSync(path.join(dir, 'launch-times.json'), '{oops');
+    assert.deepEqual(launchLog.read(dir), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -6,6 +6,16 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.10',
+    items: [
+      'The app now times how long it takes to open, every time you open it.',
+      'You can see the last 10 times at the top of the Features log page, under "How fast the app opens".',
+      'Each time is split into three parts: Windows starting the app, the app getting ready, and showing the screen. This tells us where a slow start comes from.',
+      'Click "Copy" there to copy the times, so you can paste them into a message.',
+      'The app does a little less work when it opens. It waits a few seconds before it checks for an update, so the check does not slow the start.',
+    ],
+  },
+  {
     version: '1.5.9',
     items: [
       'New installs now start with a "Set up your email" page. You set up email once, then you can use the app.',
