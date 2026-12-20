@@ -51,26 +51,56 @@
   <section id="install" class="step">
     <h2><span class="num">2</span>Install it</h2>
     <div id="after-download" class="notice ok" hidden>
-      <strong>Your download has started.</strong> It's usually done in under a minute. Then do these three things.
+      <strong>Your download has started.</strong> It's usually done in under a minute. Your browser may ask you to keep the file first: see step A.
     </div>
 
+    <p>Your browser and Windows don't know this app yet, so they may warn you a couple of times. That's normal for a new app. Here's what to click.</p>
+
+    <h3>A. Keep the file in your browser</h3>
+    <p>Your browser may stop the download and say the file <strong>isn't commonly downloaded</strong>. It only means not many people have downloaded it yet.</p>
+    <div class="cards two">
+      <figure>
+        <div class="sketch chrome" aria-hidden="true">
+          <div class="br-label">Google Chrome</div>
+          <div class="bubble">
+            <div class="bb-head"><span class="warn-icon">!</span>Suspicious download blocked</div>
+            <div class="bb-text"><b data-file-name="setup">Route-Sheet-Distributor-Setup.exe</b><br>This file isn't commonly downloaded and it may be dangerous.</div>
+            <div class="bb-buttons"><span class="bb-btn primary">Delete from history</span><span class="bb-btn hl">Download suspicious file</span></div>
+          </div>
+        </div>
+        <figcaption><strong>In Chrome:</strong> click the download icon at the top right, click the little arrow next to the file, then click <strong>Download suspicious file</strong>.</figcaption>
+      </figure>
+      <figure>
+        <div class="sketch edge" aria-hidden="true">
+          <div class="br-label">Microsoft Edge</div>
+          <div class="panel">
+            <div class="pn-head">Downloads</div>
+            <div class="pn-row"><span class="warn-icon">!</span><div><b data-file-name="setup">Route-Sheet-Distributor-Setup.exe</b> isn't commonly downloaded. Make sure you trust it before you open it.</div><span class="dots hl">⋯</span></div>
+            <div class="pn-menu"><span class="hl">Keep</span><span>Delete</span><span>Report this file as safe</span></div>
+          </div>
+        </div>
+        <figcaption><strong>In Edge:</strong> in the Downloads box, point at the file and click <strong>⋯</strong>, then <strong>Keep</strong>. A box opens: click <strong>Show more</strong>, then <strong>Keep anyway</strong>.</figcaption>
+      </figure>
+    </div>
+
+    <h3>B. Open the file and install</h3>
     <div class="cards">
       <figure>
         <div class="sketch downloads" aria-hidden="true">
           <div class="bar">Downloads</div>
           <div class="file"><img src="icon.png" alt=""><span data-file-name="setup">Route-Sheet-Distributor-Setup.exe</span></div>
         </div>
-        <figcaption><b>A.</b> Open your <strong>Downloads</strong> folder and double-click the file that starts with <strong>Route-Sheet-Distributor-Setup</strong>.</figcaption>
+        <figcaption>Click the file in your browser's downloads list, or double-click it in your <strong>Downloads</strong> folder. It starts with <strong>Route-Sheet-Distributor-Setup</strong>.</figcaption>
       </figure>
 
       <figure>
         <div class="sketch smartscreen" aria-hidden="true">
           <div class="ss-title">Windows protected your PC</div>
-          <div class="ss-text">Microsoft Defender SmartScreen prevented an unrecognized app from starting…</div>
-          <div class="ss-link hl">More info</div>
+          <div class="ss-text">Microsoft Defender SmartScreen prevented an unrecognized app from starting.</div>
+          <div class="ss-text">App: <span data-file-name="setup">Route-Sheet-Distributor-Setup.exe</span><br>Publisher: Unknown publisher</div>
           <div class="ss-buttons"><span class="ss-btn hl">Run anyway</span><span class="ss-btn">Don't run</span></div>
         </div>
-        <figcaption><b>B.</b> If a blue <strong>Windows protected your PC</strong> box appears, click <strong>More info</strong>, then <strong>Run anyway</strong>.</figcaption>
+        <figcaption><strong>If Windows shows a blue "Windows protected your PC" screen:</strong> click the small <strong>More info</strong> link, then <strong>Run anyway</strong>. Many computers skip this screen.</figcaption>
       </figure>
 
       <figure>
@@ -81,20 +111,22 @@
           </div>
           <div class="in-buttons"><span class="in-btn">Back</span><span class="in-btn hl">Next</span></div>
         </div>
-        <figcaption><b>C.</b> Keep the normal choices. Click <strong>Next</strong>, then <strong>Install</strong>, then <strong>Finish</strong>. The app opens by itself.</figcaption>
+        <figcaption>Keep the normal choices. Click <strong>Next</strong>, then <strong>Install</strong>, then <strong>Finish</strong>. The app opens by itself.</figcaption>
       </figure>
     </div>
 
-    <div class="notice">
-      <strong>Why does Windows show a warning?</strong>
-      Windows shows that blue box for new apps that it hasn't seen many people install yet. It doesn't mean anything is wrong with the app. The <strong>Run anyway</strong> button only shows after you click <strong>More info</strong>.
-    </div>
+    <details class="more" id="smart-app-control">
+      <summary>Windows says "Smart App Control blocked an app that may be unsafe"?</summary>
+      <p>Some newer Windows 11 computers have a stricter setting called <strong>Smart App Control</strong>. When it's on, there's no button to get past it, for this app or any other app Windows doesn't recognize yet.</p>
+      <p>To install anyway, you can turn it off: open the <strong>Start</strong> menu, type <strong>Smart App Control</strong>, open it, and choose <strong>Off</strong>. On an up-to-date Windows 11 you can turn it back on the same way later. On a work computer, ask whoever looks after your computers.</p>
+      <p>Not sure? Email <a href="mailto:support@deliverytrainer.com">support@deliverytrainer.com</a> and we'll help.</p>
+    </details>
 
-    <p><strong>Good news:</strong> you only install once. When there's a new version, a green <strong>Restart to update</strong> button appears at the bottom-left of the app. Click it and the app updates itself.</p>
+    <p><strong>Good news:</strong> you only install once. When there's a new version, a green <strong>Restart to update</strong> button appears at the bottom-left of the app. Click it and the app updates itself, with no warnings.</p>
 
     <details class="more" id="portable">
       <summary>Using the portable version?</summary>
-      <p>Double-click the file that ends in <strong>-portable.exe</strong> in your Downloads folder. You may see the same blue Windows box: click <strong>More info</strong>, then <strong>Run anyway</strong>. Tip: move the file to your Desktop so it's easy to find next time.</p>
+      <p>Do step A the same way. Then double-click the file that ends in <strong>-portable.exe</strong>. If the blue Windows screen shows up, click <strong>More info</strong>, then <strong>Run anyway</strong>. Tip: move the file to your Desktop so it's easy to find next time.</p>
     </details>
   </section>
 

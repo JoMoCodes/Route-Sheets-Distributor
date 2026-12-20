@@ -58,16 +58,16 @@ details.more summary { cursor:pointer; color:var(--accent); font-weight:600; }
 .shot { display:block; max-width:min(100%, 560px); height:auto; margin:8px 0 4px; border:1px solid var(--line); border-radius:8px; }
 
 /* Drawn pictures of the install screens */
-.sketch { position:relative; height:170px; border-radius:10px; border:1px solid var(--line); overflow:hidden; font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
+.sketch { position:relative; height:200px; border-radius:10px; border:1px solid var(--line); overflow:hidden; font:13px/1.4 "Segoe UI",system-ui,sans-serif; }
 .sketch .hl { outline:3px solid #e5534b; outline-offset:2px; border-radius:3px; }
 .downloads { background:#fff; }
 .downloads .bar { background:#f0f3f9; padding:8px 12px; font-weight:600; border-bottom:1px solid var(--line); }
-.downloads .file { display:flex; align-items:center; gap:8px; margin:22px 12px; padding:8px; background:#cce4ff; border-radius:4px; word-break:break-all; }
+.downloads .file { display:flex; align-items:center; gap:8px; margin:22px 12px; padding:8px; background:#cce4ff; border-radius:4px; overflow-wrap:anywhere; }
 .downloads .file img { width:26px; height:26px; border-radius:6px; }
 .smartscreen { background:#0b5cad; color:#fff; padding:14px; }
 .smartscreen .ss-title { font-size:17px; font-weight:600; }
 .smartscreen .ss-text { opacity:.9; font-size:12px; margin:4px 0 8px; }
-.smartscreen .ss-link { display:inline-block; text-decoration:underline; font-weight:600; }
+
 .smartscreen .ss-buttons { position:absolute; right:12px; bottom:12px; display:flex; gap:8px; }
 .smartscreen .ss-btn { border:1px solid #fff; padding:4px 12px; border-radius:2px; }
 .smartscreen .ss-btn.hl { background:#fff; color:#0b5cad; font-weight:600; }
@@ -81,3 +81,20 @@ details.more summary { cursor:pointer; color:var(--accent); font-weight:600; }
 
 @media (max-width:600px) { main { padding:20px; } header nav { gap:12px; } }
 .cta { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:4px; }
+.cards.two { grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); }
+.br-label { font-size:12px; font-weight:600; color:var(--muted); padding:8px 12px 0; }
+.warn-icon { display:inline-grid; place-items:center; width:18px; height:18px; border-radius:50%; background:#c5221f; color:#fff; font-weight:700; font-size:12px; flex:none; margin-right:8px; }
+.chrome { background:#e9eef6; }
+.chrome .bubble { position:absolute; right:12px; left:12px; top:32px; background:#fff; border-radius:10px; box-shadow:0 2px 8px rgba(0,0,0,.15); padding:12px; }
+.chrome .bb-head { display:flex; align-items:center; font-weight:600; }
+.chrome .bb-text { margin:6px 0 10px 26px; font-size:12px; color:#3c4043; overflow-wrap:anywhere; }
+.chrome .bb-buttons { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+.chrome .bb-btn { border:1px solid #c4c7c5; border-radius:16px; padding:3px 12px; font-size:12px; color:#0b57d0; }
+.chrome .bb-btn.primary { background:#0b57d0; color:#fff; border-color:#0b57d0; }
+.edge { background:#f3f3f3; }
+.edge .panel { position:absolute; right:12px; left:12px; top:32px; background:#fff; border-radius:8px; box-shadow:0 2px 8px rgba(0,0,0,.15); padding:10px 12px; }
+.edge .pn-head { font-weight:600; margin-bottom:6px; }
+.edge .pn-row { display:flex; align-items:flex-start; gap:4px; font-size:12px; overflow-wrap:anywhere; }
+.edge .dots { font-weight:700; padding:0 6px; }
+.edge .pn-menu { display:flex; gap:12px; margin:10px 0 0 26px; font-size:12px; }
+.edge .pn-menu span { padding:2px 6px; }
