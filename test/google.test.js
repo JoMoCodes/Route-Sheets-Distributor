@@ -305,7 +305,7 @@ test('Email method: signing in with Google stores the sign-in encrypted and send
     assert.equal(sv.emailProblem(), null);
 
     const settings = await sv.googleSignIn();
-    assert.deepEqual(settings.google, { available: true, signedIn: true, email: 'dispatch@gmail.com', expired: false, privacyUrl: '' });
+    assert.deepEqual(settings.google, { available: true, signedIn: true, email: 'dispatch@gmail.com', expired: false, privacyUrl: '', accessRequest: null });
     assert.equal(settings.method, 'google', 'Google wins once signed in');
     assert.equal(settings.sender, 'dispatch@gmail.com');
     assert.equal(settings.problem, null);
@@ -419,4 +419,149 @@ test('Email method: sign-in can be cancelled, needs secure storage, and sign-out
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------- email must be set up before first use ----------
+
+const okTransport = () => ({ verify: async () => true, sendMail: async () => ({}), close() {} });
+const badTransport = () => ({ verify: async () => { throw Object.assign(new Error('Invalid login'), { code: 'EAUTH' }); }, sendMail: async () => ({}), close() {} });
+
+test('Email first: a new install is held at the set-up screen until Google sign-in works', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const store = new Store(path.join(dir, 'data'));
+    const sv = new Service(store, { secrets: fakeSecrets, google: CLIENT, openBrowser: fakeBrowser().open, fetch: fakeGoogle().fetch });
+    assert.equal(sv.state().email.setupRequired, true);
+    assert.throws(() => sv.skipEmailSetup(), /Set up your email first/, 'no way around it on a normal computer');
+    assert.equal(sv.googleOffer(), null);
+    await sv.googleSignIn();
+    assert.equal(sv.state().email.setupRequired, false);
+    assert.equal(sv.googleOffer(), null, 'they just chose, so no offer to switch');
+    // Signing out later does not lock the app again.
+    await sv.googleSignOut();
+    assert.equal(new Service(store, { secrets: fakeSecrets, google: CLIENT }).state().email.setupRequired, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Email first: the App Password way checks the password with the mail server and keeps only one that works', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const store = new Store(path.join(dir, 'data'));
+    const bad = new Service(store, { secrets: fakeSecrets, google: CLIENT, createTransport: badTransport });
+    await assert.rejects(bad.checkEmailSetup({ fromAddress: 'nope', password: 'abcd efgh ijkl mnop' }), /Gmail address/);
+    await assert.rejects(bad.checkEmailSetup({ fromAddress: 'dispatch@gmail.com', password: '' }), /App Password/);
+    await assert.rejects(bad.checkEmailSetup({ fromAddress: 'dispatch@gmail.com', password: 'abcd efgh ijkl mnop' }));
+    assert.equal(bad.state().email.setupRequired, true);
+    assert.equal(bad.emailPassword(), '', 'a refused password is not kept');
+    // Still held after closing and reopening the app.
+    assert.equal(new Service(store, { secrets: fakeSecrets, google: CLIENT }).state().email.setupRequired, true);
+
+    const good = new Service(store, { secrets: fakeSecrets, google: CLIENT, createTransport: okTransport });
+    const settings = await good.checkEmailSetup({ fromAddress: 'dispatch@gmail.com', password: 'abcd efgh ijkl mnop' });
+    assert.equal(settings.problem, null);
+    assert.equal(settings.sender, 'dispatch@gmail.com');
+    assert.equal(good.emailPassword(), 'abcdefghijklmnop');
+    assert.equal(good.state().email.setupRequired, false);
+    assert.equal(good.googleOffer(), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Email first: people already set up skip the screen, and App Password users get the offer to switch once', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const store = new Store(path.join(dir, 'data'));
+    store.setSettings({ email: { fromAddress: 'dispatch@gmail.com' }, emailPassword: fakeSecrets.encrypt('abcdefghijklmnop') });
+    const sv = new Service(store, { secrets: fakeSecrets, google: CLIENT });
+    assert.equal(sv.state().email.setupRequired, false);
+    assert.deepEqual(sv.googleOffer(), { sender: 'dispatch@gmail.com' });
+    assert.equal(sv.googleOffer(), null, 'only once');
+    assert.equal(new Service(store, { secrets: fakeSecrets, google: CLIENT }).googleOffer(), null, 'not on the next start either');
+
+    // No offer where Sign in with Google is not part of this copy of the app.
+    const plain = new Store(path.join(dir, 'plain'));
+    plain.setSettings({ email: { fromAddress: 'dispatch@gmail.com' }, emailPassword: fakeSecrets.encrypt('abcdefghijklmnop') });
+    const noGoogle = new Service(plain, { secrets: fakeSecrets });
+    assert.equal(noGoogle.state().email.setupRequired, false);
+    assert.equal(noGoogle.googleOffer(), null);
+
+    // A Google sign-in that ran out asks to sign in again; it does not bring the set-up screen back.
+    const old = new Store(path.join(dir, 'old'));
+    old.setSettings({ googleAccount: { email: 'dispatch@gmail.com', expired: true }, googleRefreshToken: '' });
+    const expired = new Service(old, { secrets: fakeSecrets, google: CLIENT });
+    assert.equal(expired.state().email.setupRequired, false);
+    assert.equal(expired.emailProblem(), googleAuth.SIGN_IN_AGAIN);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Email first: a computer that cannot store a password lets the person in without email', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const sv = new Service(new Store(path.join(dir, 'data')), { secrets: { ...fakeSecrets, available: () => false }, google: CLIENT });
+    assert.equal(sv.state().email.setupRequired, true);
+    assert.equal(sv.skipEmailSetup(), true);
+    assert.equal(sv.state().email.setupRequired, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Ask to be added: the app posts the Gmail address to the website and remembers the request', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
+  try {
+    const calls = [];
+    let answer = reply(200, { ok: true });
+    const sv = new Service(new Store(path.join(dir, 'data')), { secrets: fakeSecrets, google: CLIENT, fetch: async (url, options) => { calls.push({ url, options }); if (answer instanceof Error) throw answer; return answer; } });
+    await assert.rejects(sv.requestGoogleAccess('not an address'), /Gmail address/);
+    assert.equal(calls.length, 0);
+
+    const r = await sv.requestGoogleAccess(' dispatch@gmail.com ', '1.5.9');
+    assert.equal(r.email, 'dispatch@gmail.com');
+    assert.equal(calls[0].url, 'https://routesheets.deliverytrainer.com/api/request-access');
+    assert.equal(calls[0].options.method, 'POST');
+    assert.deepEqual(JSON.parse(calls[0].options.body), { email: 'dispatch@gmail.com', appVersion: '1.5.9' });
+    assert.equal(sv.emailSettings().google.accessRequest.email, 'dispatch@gmail.com');
+
+    answer = reply(503, { ok: false });
+    await assert.rejects(sv.requestGoogleAccess('other@gmail.com'), /support@deliverytrainer\.com/);
+    answer = new TypeError('fetch failed');
+    await assert.rejects(sv.requestGoogleAccess('other@gmail.com'), /internet connection/);
+    assert.equal(sv.emailSettings().google.accessRequest.email, 'dispatch@gmail.com', 'a failed request is not remembered');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Ask to be added: the website emails the request to support and refuses anything else', async () => {
+  const { handle } = require('../website/api/request-access');
+  const sent = [];
+  const fetchFn = async (url, options) => { sent.push({ url, options }); return reply(200, { id: 'e1' }); };
+  const env = { RESEND_API_KEY: 'key-1' };
+  const now = () => new Date('2026-12-20T18:00:00Z');
+
+  assert.equal((await handle({ method: 'GET', env, fetch: fetchFn })).status, 405);
+  assert.equal((await handle({ method: 'POST', body: { email: 'nope' }, env, fetch: fetchFn })).status, 400);
+  assert.equal((await handle({ method: 'POST', body: { email: 'a@b.com\nBcc: x@y.com' }, env, fetch: fetchFn })).status, 400);
+  assert.equal((await handle({ method: 'POST', body: 'not json', env, fetch: fetchFn })).status, 400);
+  assert.equal((await handle({ method: 'POST', body: { email: 'dispatch@gmail.com' }, env: {}, fetch: fetchFn })).status, 503);
+  assert.equal(sent.length, 0);
+
+  const ok = await handle({ method: 'POST', body: JSON.stringify({ email: 'dispatch@gmail.com', appVersion: '1.5.9<b>' }), env, fetch: fetchFn, now });
+  assert.deepEqual(ok, { status: 200, body: { ok: true } });
+  assert.equal(sent[0].url, 'https://api.resend.com/emails');
+  assert.equal(sent[0].options.headers.Authorization, 'Bearer key-1');
+  const mail = JSON.parse(sent[0].options.body);
+  assert.deepEqual(mail.to, ['support@deliverytrainer.com']);
+  assert.equal(mail.reply_to, 'dispatch@gmail.com');
+  assert.match(mail.subject, /dispatch@gmail\.com/);
+  assert.match(mail.text, /Gmail address: dispatch@gmail\.com/);
+  assert.match(mail.text, /App version: 1\.5\.9b\n/);
+
+  const down = await handle({ method: 'POST', body: { email: 'dispatch@gmail.com' }, env, fetch: async () => reply(500, {}) });
+  assert.equal(down.status, 502);
 });
