@@ -225,7 +225,7 @@ function viewDistribute() {
       h('h2', {}, 'Start a run'),
       h('p', {}, '1. Import the Associate Data CSV (only needed when your roster changes).'),
       h('p', {}, '2. Import the route sheet PDF and the Routes export (.xlsx) for the day.'),
-      h('p', { class: 'faint' }, 'You can also drag all the files onto this window at once.'),
+      h('p', { class: 'faint' }, 'Already downloaded them today? Click "Auto find all" above. You can also drag all the files onto this window at once.'),
       h('p', {}, 'New here? ', h('button', { class: 'link', onclick: () => go('help') }, 'Read How to use'), ' for step-by-step help.')));
     return root;
   }
@@ -363,7 +363,8 @@ function importCards() {
     detail ? h('div', { class: 'detail' }, detail) : null,
     old ? h('div', { class: 'stale-note' }, `Last imported ${plural(daysSince(a.importedAt), 'day')} ago. Import the latest Associate Data so new drivers, status changes and email addresses are up to date.`) : null,
     warnings && warnings.length ? h('ul', { class: 'issues' }, warnings.map((w) => h('li', { class: 'warn' }, w))) : null,
-    h('div', { class: 'card-actions' }, h('button', { class: ok && !old ? 'btn small' : 'btn primary small', onclick: () => doImport(kind) }, old ? 'Import new…' : ok ? 'Replace…' : 'Import…')));
+    h('div', { class: 'card-actions' }, h('button', { class: ok && !old ? 'btn small' : 'btn primary small', onclick: () => doImport(kind) }, old ? 'Import new…' : ok ? 'Replace…' : 'Import…'),
+      h('button', { class: 'btn small', disabled: !!finding, title: `Looks in your Downloads folder for the ${title} and loads it`, onclick: () => findFiles(kind) }, finding === kind ? 'Looking…' : 'Auto find')));
 
   return h('div', {},
     h('div', { class: 'grid imports' },
@@ -375,7 +376,49 @@ function importCards() {
           : h('span', {}, `${S.run.sheetCount} route sheets · `, h('span', { style: 'color:var(--green)' }, 'every sheet\'s numbers add up'))), pdf && pdf.warnings, 'pdf'),
       card('Routes File', !!rf, rf && `${rf.fileName} · ${fmtDateTime(rf.importedAt)}`,
         rf && `${S.distribution.routes.filter((r) => r.onRoutesFile).length} routes${multi ? ` · ${multi} with more than one Transporter ID` : ''}`, rf && rf.warnings, 'routes')),
-    h('p', { class: 'faint', style: 'margin:8px 2px 0;font-size:12.5px' }, 'Tip: drag and drop the files onto this window.'));
+    h('div', { class: 'find-files' },
+      h('button', { class: 'btn primary', disabled: !!finding, title: 'Looks in your Downloads folder for the files you downloaded today and loads them', onclick: () => findFiles() }, finding === 'all' ? 'Looking in Downloads…' : 'Auto find all'),
+      h('span', { class: 'faint' }, 'Looks in your Downloads folder for the files you downloaded today and loads them. "Auto find" on a box finds just that file. You can still click Import… or drag and drop the files onto this window.')));
+}
+
+const KIND_NAME = { pdf: 'Route Sheet PDF', routes: 'Routes File', associates: 'Associate Data' };
+let finding = null; // 'all' or the kind being looked for
+
+/** Loads files straight from the Downloads folder (all of them, or one kind) and says what it found. */
+async function findFiles(kind) {
+  if (finding) return;
+  finding = kind || 'all';
+  render();
+  let r;
+  try {
+    r = await api.importDownloads(kind || null);
+  } catch (err) {
+    r = { ok: false, error: String((err && err.message) || err) };
+  }
+  finding = null;
+  if (r && r.state) S = r.state;
+  render();
+  if (!r || !r.ok) return toast((r && r.error) || 'Could not look in the Downloads folder.', 'error');
+  const { imported, already, missing, otherDayPdf } = r.result;
+  for (const x of imported) toast(x.message, 'ok', x.warnings || []);
+  // One message for each file that was not found, always with the same reminder of what to do next
+  // and a button that opens the "where to get it" steps for that file.
+  const a = S.associatesMeta;
+  for (const k of missing) {
+    // No new Associate Data is not a problem when a driver list is already loaded: say so gently.
+    const stillUsing = k === 'associates' && a;
+    const message = stillUsing
+      ? `Could not find a new Associate Data file in your Downloads folder. Still using the one from ${fmtDateTime(a.importedAt)}.`
+      : `Could not find the ${KIND_NAME[k]}${k === 'associates' ? '' : ' from today'} in your Downloads folder.`;
+    toast(message, stillUsing || imported.length ? '' : 'error', [
+      k === 'pdf' && otherDayPdf ? `Skipped "${otherDayPdf}" because its name has another day's date. To use it anyway, click Import….` : null,
+      'Download it first, then click "Auto find" again.',
+      'Saved it somewhere else? Click Import… or drag it onto this window.',
+    ].filter(Boolean), { label: 'Show me where to get it', run: () => showImportHelp(k, KIND_NAME[k]) });
+  }
+  if (!imported.length && !missing.length && already.length) {
+    toast(kind ? `Nothing new in your Downloads folder. The newest ${KIND_NAME[kind]} is already loaded.` : 'Nothing new in your Downloads folder. Your files are already loaded.');
+  }
 }
 
 // Where to download each file. Each step is text or a mix of text and { text, href } links, with an
@@ -814,6 +857,7 @@ const HELP = {
     ['Download today\'s ', { b: 'route sheet PDF' }, ' (from Slack) and ', { b: 'Routes file' }, ' (from Cortex). The ', { b: '?' }, ' on each box shows you where.'],
     ['Open ', { go: 'distribute', text: 'Distribute' }, '. Click ', { b: 'Import…' }, ' on ', { b: 'Route Sheet PDF' }, ' and pick the PDF.'],
     ['Click ', { b: 'Import…' }, ' on ', { b: 'Routes File' }, ' and pick the Routes file. (Or drag both files onto the window at once.)'],
+    ['Faster way: click ', { b: 'Auto find all' }, '. The app looks in your Downloads folder and loads the files you downloaded today. ', { b: 'Auto find' }, ' on a box finds just that file.'],
     ['In ', { b: 'Pad for each wave' }, ', type the pad number next to each wave time. It goes on every route sheet for that wave.'],
     ['Look at the colored boxes at the top. Green is good. Yellow and red need you.'],
     ['Go down the page and make a choice for every yellow and red route. See ', { b: 'Making choices' }, ' below.'],
