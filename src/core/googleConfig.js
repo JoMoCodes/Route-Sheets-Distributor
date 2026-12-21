@@ -16,9 +16,8 @@ const path = require('path');
 
 const CONFIG_FILE = path.join(__dirname, '..', '..', 'google-oauth.config.json');
 
-// PLACEHOLDER: the website is not decided yet. Put the real privacy policy address here; the
-// Email settings page shows the link only once this no longer says YOUR-DOMAIN.
-const PRIVACY_POLICY_URL = 'https://YOUR-DOMAIN/privacy';
+// The privacy policy Google's sign-in screen also links to. The Email settings page shows it.
+const PRIVACY_POLICY_URL = 'https://routesheets.deliverytrainer.com/privacy';
 
 // While Google is still approving Sign in with Google, only Gmail addresses we have added can use
 // it. The set-up screen's "Ask to be added" button posts the address here; the website emails it
