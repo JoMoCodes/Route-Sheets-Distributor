@@ -241,7 +241,7 @@ test('Google config: comes from the environment or the local file, and placehold
     assert.deepEqual(loadGoogleConfig({ env: { GOOGLE_OAUTH_CLIENT_ID: 'env-id', GOOGLE_OAUTH_CLIENT_SECRET: 'env-secret' }, file }), { clientId: 'env-id', clientSecret: 'env-secret' });
     const example = path.join(__dirname, '..', 'google-oauth.config.example.json');
     assert.deepEqual(loadGoogleConfig({ env: {}, file: example }), { clientId: '', clientSecret: '' }, 'the example file holds placeholders only');
-    assert.equal(privacyPolicyUrl(), '', 'the privacy link stays hidden while it is a placeholder');
+    assert.equal(privacyPolicyUrl(), 'https://routesheets.deliverytrainer.com/privacy', 'the privacy link points at the live privacy policy');
     assert.match(fs.readFileSync(path.join(__dirname, '..', '.gitignore'), 'utf8'), /^google-oauth\.config\.json$/m);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -305,7 +305,7 @@ test('Email method: signing in with Google stores the sign-in encrypted and send
     assert.equal(sv.emailProblem(), null);
 
     const settings = await sv.googleSignIn();
-    assert.deepEqual(settings.google, { available: true, signedIn: true, email: 'dispatch@gmail.com', expired: false, privacyUrl: '', accessRequest: null });
+    assert.deepEqual(settings.google, { available: true, signedIn: true, email: 'dispatch@gmail.com', expired: false, privacyUrl: 'https://routesheets.deliverytrainer.com/privacy', accessRequest: null });
     assert.equal(settings.method, 'google', 'Google wins once signed in');
     assert.equal(settings.sender, 'dispatch@gmail.com');
     assert.equal(settings.problem, null);

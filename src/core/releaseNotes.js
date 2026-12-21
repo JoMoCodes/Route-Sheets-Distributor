@@ -6,6 +6,13 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.13',
+    items: [
+      'The Email settings page now has a link to the privacy policy, which explains what Sign in with Google can and can\'t do with your account.',
+      'The privacy policy now also says what happens to your Gmail address when you click "Ask to be added".',
+    ],
+  },
+  {
     version: '1.5.12',
     items: [
       'The frosted look is now much more see-through. You can see a blur of whatever is behind the window.',
