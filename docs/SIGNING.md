@@ -8,7 +8,7 @@ GitHub every time a version is built, so there is nothing to do by hand for a no
 
 | Where | What |
 | --- | --- |
-| Azure | Signing account `deliverytrainer-signing`, in the resource group `route-sheets-signing`, region Central US |
+| Azure | Signing account `deliverytrainer-signing`, in the resource group `route-sheets-signing`, region East US |
 | Azure | Certificate profile `routesheets-public`, type Public Trust, for Delivery Trainer LLC |
 | Azure | App registration `github-route-sheets-signing`. This is the login GitHub uses. It has the role **Artifact Signing Certificate Profile Signer** on the signing account |
 | GitHub | Repository secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET` |

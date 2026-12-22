@@ -51,7 +51,7 @@ jobs:
       # Azure Artifact Signing. SIGN_PUBLISHER must be the exact "Common name" of the
       # certificate profile; installed apps compare it with the signer of every update.
       SIGN_PUBLISHER: Delivery Trainer LLC
-      SIGN_ENDPOINT: https://cus.codesigning.azure.net
+      SIGN_ENDPOINT: https://eus.codesigning.azure.net
       SIGN_ACCOUNT: deliverytrainer-signing
       SIGN_PROFILE: routesheets-public
     steps:
