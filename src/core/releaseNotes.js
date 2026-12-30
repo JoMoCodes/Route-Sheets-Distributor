@@ -6,6 +6,14 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.16',
+    items: [
+      'New "About" page at the bottom of the left menu.',
+      'It says plainly that the app is not made by or connected to Amazon, Slack or Google.',
+      'It also lists the free building blocks the app is made with, and shows the license for each one. Click a name to read it.',
+    ],
+  },
+  {
     version: '1.5.15',
     items: [
       'Anyone can use "Sign in with Google" now. You no longer have to ask us to add you first.',

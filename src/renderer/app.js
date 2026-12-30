@@ -78,7 +78,7 @@ function render() {
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
   const typed = focused && 'value' in document.activeElement ? document.activeElement.value : null;
   view.replaceChildren(
-    { distribute: viewDistribute, sheets: viewSheets, associates: viewAssociates, history: viewHistory, email: viewEmail, features: viewFeatures, help: viewHelp }[ui.view](),
+    { distribute: viewDistribute, sheets: viewSheets, associates: viewAssociates, history: viewHistory, email: viewEmail, features: viewFeatures, help: viewHelp, about: viewAbout }[ui.view](),
   );
   if (ui.view !== 'sheets') view.scrollTop = scroll;
   if (focused) {
@@ -109,9 +109,10 @@ function renderNav() {
     ['email', 'Email settings', S.email.problem ? 'Set up' : null, 'warn'],
     ['features', 'Features log', null, ''],
     ['help', 'How to use', null, ''],
+    ['about', 'About', null, ''],
   ];
   $('nav').replaceChildren(...items.map(([id, label, count, tone]) =>
-    h('button', { class: `nav-item ${ui.view === id ? 'active' : ''}`, onclick: () => (id === 'email' ? openEmailSettings() : go(id)) },
+    h('button', { class: `nav-item ${ui.view === id ? 'active' : ''}`, onclick: () => (id === 'email' ? openEmailSettings() : id === 'about' ? openAbout() : go(id)) },
       h('span', {}, label), count != null ? h('span', { class: `nav-count ${id === 'distribute' || id === 'email' ? tone : ''}` }, count) : null)));
 }
 
@@ -1470,6 +1471,72 @@ function viewHelp() {
     h('div', { class: 'help-jump' }, h('span', { class: 'muted' }, 'Jump to:'),
       sections.map(([id, title]) => h('button', { class: 'btn small', onclick: () => $(`help-${id}`).scrollIntoView({ behavior: 'smooth', block: 'start' }) }, title))),
     sections.map(([id, title, body]) => h('div', { class: 'section', id: `help-${id}` }, h('h2', { class: 'help-title' }, title), body)));
+}
+
+// ---------- About ----------
+// Says who the app is not connected to, and shows the license notices of the open-source
+// parts inside it. The notices are read from the app's own files the first time the page opens.
+ui.about = null;
+
+async function openAbout() {
+  go('about');
+  if (ui.about) return;
+  const r = await api.about();
+  if (r.ok) ui.about = r.result;
+  else toast(r.error || 'The license list could not be read.', 'error');
+  if (ui.view === 'about') render();
+}
+
+async function openChromiumNotices() {
+  const r = await api.openChromiumNotices();
+  if (!r.ok) toast(r.error, 'error');
+}
+
+function licenseCard(title, sub, text, extra) {
+  return h('details', { class: 'panel help-problem license-item' },
+    h('summary', {}, title, sub ? h('span', { class: 'license-kind' }, sub) : null),
+    text ? h('pre', { class: 'license-text' }, text) : null,
+    extra || null);
+}
+
+function viewAbout() {
+  const a = ui.about;
+  const pkgs = a ? a.packages : [];
+  const noFile = (p) => h('p', { class: 'muted' },
+    `This part does not come with a license file. It says its license is ${p.license || 'not stated'}`,
+    p.author ? `, and that it was made by ${p.author}.` : '.',
+    p.homepage ? [' ', h('a', { href: p.homepage, target: '_blank', rel: 'noopener' }, 'See its web page')] : null);
+
+  return h('div', { class: 'help-view about-view' },
+    h('div', { class: 'section-head' }, h('div', {}, h('h2', {}, 'About'),
+      h('p', {}, `Route Sheet Distributor${appVersion ? `, version ${appVersion}` : ''}.`))),
+    h('div', { class: 'section' }, h('h2', { class: 'help-title' }, 'Not connected to Amazon, Slack or Google'),
+      h('div', { class: 'panel help-card' },
+        h('p', {}, 'Route Sheet Distributor is its own app. It is not made by, paid for by, or approved by Amazon, Slack or Google.'),
+        helpList([
+          ['The app works with files you download from Amazon\'s Cortex website and from Slack. It does not connect to Amazon or Slack, and it does not sign in to them.'],
+          ['If you use ', { b: 'Sign in with Google' }, ', the app sends your emails through your own Gmail. That is the only thing it does with Google.'],
+          ['Amazon, Cortex, Slack, Google, Gmail and Windows are names and trademarks that belong to their own companies. The app uses the names only to tell you where your files come from and how your email is sent.'],
+          ['The pictures of Cortex and Slack on the ', { go: 'help', text: 'How to use' }, ' page are there only to show you where to click.'],
+        ]))),
+    h('div', { class: 'section' }, h('h2', { class: 'help-title' }, 'Open-source licenses'),
+      h('div', { class: 'panel help-card' },
+        h('p', {}, 'The app is built with free building blocks that other people wrote and shared. They let anyone use them, as long as their license notice is kept with the app. Here they are.'),
+        h('p', { class: 'muted' }, a ? `${plural(pkgs.length + 2, 'part')}. Click one to read its license.` : 'Reading the list…')),
+      a ? h('div', { class: 'help-problems license-list' },
+        licenseCard('Electron', `${a.electronVersion ? `${a.electronVersion} · ` : ''}MIT`, a.electronText,
+          a.electronText ? null : h('p', { class: 'muted' }, 'Electron is the frame the app runs in. Its license is MIT. ',
+            h('a', { href: 'https://github.com/electron/electron/blob/main/LICENSE', target: '_blank', rel: 'noopener' }, 'Read it on the web'))),
+        licenseCard('Chromium', `${a.chromiumVersion ? `${a.chromiumVersion} · ` : ''}BSD and others`, '',
+          [h('p', {}, 'Chromium is the part that draws the app\'s screens. It is made of many smaller parts, and their notices fill one very long page.'),
+            a.hasChromiumNotices
+              ? h('div', { class: 'toolbar' }, h('button', { class: 'btn', onclick: openChromiumNotices }, 'Open the Chromium notices'))
+              : h('p', { class: 'muted' }, 'That page is in the folder where the app is installed, in a file called LICENSES.chromium.html.')]),
+        pkgs.map((p) => licenseCard(p.name, `${p.version ? `${p.version} · ` : ''}${p.license || 'License not stated'}`, p.text, p.text ? null : noFile(p)))) : null),
+    h('div', { class: 'section' }, h('h2', { class: 'help-title' }, 'This app\'s own license'),
+      h('div', { class: 'panel help-card' },
+        h('p', {}, 'Route Sheet Distributor is shared under the MIT license. ',
+          h('a', { href: `${REPO_URL}/blob/main/LICENSE`, target: '_blank', rel: 'noopener' }, 'Read it on the web')))));
 }
 
 // ---------- Email settings ----------

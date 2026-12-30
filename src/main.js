@@ -13,6 +13,7 @@ const { safeFileName } = require('./core/exporter');
 const { notesBetween } = require('./core/releaseNotes');
 const { TEXT_SIZES, normalizeDisplay, zoomFor, stepTextSize, frostedSupported, frostedActive } = require('./core/display');
 const launchLog = require('./core/launchLog');
+const licenses = require('./core/licenses');
 const updater = require('./updater');
 
 let win;
@@ -131,6 +132,26 @@ function handle(channel, fn, { withState = true } = {}) {
 
 /** For questions that neither change nor show the saved data, so there is no need to read it again. */
 const handleLight = (channel, fn) => handle(channel, fn, { withState: false });
+
+/**
+ * What the About page shows: the license notices of the open-source parts inside this copy of
+ * the app. Read from the app's own files the first time the page is opened, then remembered.
+ */
+let aboutInfo = null;
+function about() {
+  if (!aboutInfo) {
+    const engine = licenses.engineNotices(path.dirname(process.execPath));
+    aboutInfo = {
+      version: app.getVersion(),
+      electronVersion: process.versions.electron,
+      chromiumVersion: process.versions.chrome,
+      electronText: engine.electronText,
+      chromiumFile: engine.chromiumFile,
+      packages: licenses.collectNotices(app.getAppPath()),
+    };
+  }
+  return { ...aboutInfo, chromiumFile: undefined, hasChromiumNotices: !!aboutInfo.chromiumFile };
+}
 
 /** Notes how long this launch took, once, when the window says its first screen is drawn. */
 function recordLaunch() {
@@ -333,6 +354,13 @@ function registerIpc() {
   handleLight('launchDone', () => recordLaunch());
   handleLight('launchTimes', () => launchLog.read(store.dir));
   handleLight('copyLaunchTimes', () => clipboard.writeText(launchLog.asText(launchLog.read(store.dir))));
+  handleLight('about', () => about());
+  handleLight('openChromiumNotices', async () => {
+    const file = about() && aboutInfo.chromiumFile;
+    if (!file) throw new Error('The browser engine\'s license file is not in this copy of the app.');
+    const problem = await shell.openPath(file);
+    if (problem) throw new Error(`The license file could not be opened. ${problem}`);
+  });
   handle('checkForUpdates', () => updater.check());
   handle('installUpdate', () => updater.install());
 }
