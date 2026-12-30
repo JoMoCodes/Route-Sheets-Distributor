@@ -471,12 +471,9 @@ tr.summary-row > td { background: var(--panel-2); padding: 16px; }
 .setup-foot { flex: none; color: var(--faint); font-size: 12.5px; text-align: center; margin-top: 16px; max-width: 560px; }
 .btn.big { padding: 10px 20px; font-size: 15px; }
 .done-mark { width: 56px; height: 56px; border-radius: 50%; background: var(--green-bg); color: var(--green); display: grid; place-items: center; font-size: 30px; font-weight: 800; }
-/* "Not an approved user yet?" (set-up screen, Email settings and the offer pop-up) */
-.access-box { align-self: stretch; display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
-.access-box b { color: var(--text); }
-.access-row { display: flex; gap: 8px; }
-.access-row .input { flex: 1; }
-.access-sent b { color: var(--green); }
+/* How to get past Google's "hasn't verified this app" page (set-up screen, Email settings and the offer pop-up) */
+.google-note { align-self: stretch; display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); }
+.google-note b { color: var(--text); }
 /* Frosted look (Windows 11): the window background is a strong see-through blur of whatever is
    behind the window. The side menu, the top bar and the space between boxes let it show. Boxes,
    buttons and pop-ups keep a solid back so their text is always easy to read. Text that sits
