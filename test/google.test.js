@@ -305,7 +305,7 @@ test('Email method: signing in with Google stores the sign-in encrypted and send
     assert.equal(sv.emailProblem(), null);
 
     const settings = await sv.googleSignIn();
-    assert.deepEqual(settings.google, { available: true, signedIn: true, email: 'dispatch@gmail.com', expired: false, privacyUrl: 'https://routesheets.deliverytrainer.com/privacy', accessRequest: null });
+    assert.deepEqual(settings.google, { available: true, signedIn: true, email: 'dispatch@gmail.com', expired: false, privacyUrl: 'https://routesheets.deliverytrainer.com/privacy' });
     assert.equal(settings.method, 'google', 'Google wins once signed in');
     assert.equal(settings.sender, 'dispatch@gmail.com');
     assert.equal(settings.problem, null);
@@ -511,33 +511,7 @@ test('Email first: a computer that cannot store a password lets the person in wi
   }
 });
 
-test('Ask to be added: the app posts the Gmail address to the website and remembers the request', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rsd-'));
-  try {
-    const calls = [];
-    let answer = reply(200, { ok: true });
-    const sv = new Service(new Store(path.join(dir, 'data')), { secrets: fakeSecrets, google: CLIENT, fetch: async (url, options) => { calls.push({ url, options }); if (answer instanceof Error) throw answer; return answer; } });
-    await assert.rejects(sv.requestGoogleAccess('not an address'), /Gmail address/);
-    assert.equal(calls.length, 0);
-
-    const r = await sv.requestGoogleAccess(' dispatch@gmail.com ', '1.5.9');
-    assert.equal(r.email, 'dispatch@gmail.com');
-    assert.equal(calls[0].url, 'https://routesheets.deliverytrainer.com/api/request-access');
-    assert.equal(calls[0].options.method, 'POST');
-    assert.deepEqual(JSON.parse(calls[0].options.body), { email: 'dispatch@gmail.com', appVersion: '1.5.9' });
-    assert.equal(sv.emailSettings().google.accessRequest.email, 'dispatch@gmail.com');
-
-    answer = reply(503, { ok: false });
-    await assert.rejects(sv.requestGoogleAccess('other@gmail.com'), /support@deliverytrainer\.com/);
-    answer = new TypeError('fetch failed');
-    await assert.rejects(sv.requestGoogleAccess('other@gmail.com'), /internet connection/);
-    assert.equal(sv.emailSettings().google.accessRequest.email, 'dispatch@gmail.com', 'a failed request is not remembered');
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('Ask to be added: the website emails the request to support and refuses anything else', async () => {
+test('Ask to be added (app 1.5.9 to 1.5.14 only): the website still emails the request to support and refuses anything else', async () => {
   const { handle } = require('../website/api/request-access');
   const sent = [];
   const fetchFn = async (url, options) => { sent.push({ url, options }); return reply(200, { id: 'e1' }); };
@@ -561,6 +535,8 @@ test('Ask to be added: the website emails the request to support and refuses any
   assert.match(mail.subject, /dispatch@gmail\.com/);
   assert.match(mail.text, /Gmail address: dispatch@gmail\.com/);
   assert.match(mail.text, /App version: 1\.5\.9b\n/);
+  assert.match(mail.text, /nothing to add/, 'tells support that nobody needs adding any more');
+  assert.doesNotMatch(mail.text, /Test users/);
 
   const down = await handle({ method: 'POST', body: { email: 'dispatch@gmail.com' }, env, fetch: async () => reply(500, {}) });
   assert.equal(down.status, 502);

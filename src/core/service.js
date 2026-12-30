@@ -11,7 +11,7 @@ const { renderEmailHtml, subjectFor, esc } = require('./emailRender');
 const mailer = require('./mailer');
 const googleAuth = require('./googleAuth');
 const gmailApi = require('./gmailApi');
-const { privacyPolicyUrl, SUPPORT_EMAIL, ACCESS_REQUEST_URL } = require('./googleConfig');
+const { privacyPolicyUrl, SUPPORT_EMAIL } = require('./googleConfig');
 const { compareVersions, notesBetween } = require('./releaseNotes');
 
 const DRAFT_ID = 'draft';
@@ -756,30 +756,6 @@ class Service {
     return { sender: this.emailSender() };
   }
 
-  /**
-   * Asks us to add a Gmail address to the people who may use Sign in with Google while Google is
-   * still approving it. The request goes to the app's website, which emails it to support.
-   */
-  async requestGoogleAccess(email, appVersion = '') {
-    const address = String(email || '').trim();
-    if (!mailer.isEmail(address)) throw new Error('Type the Gmail address you want to sign in with.');
-    const cantSend = `The request could not be sent. Email ${SUPPORT_EMAIL} with your Gmail address and we will add you.`;
-    let res;
-    try {
-      res = await this.fetch(ACCESS_REQUEST_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: address, appVersion: String(appVersion || '') }),
-      });
-    } catch {
-      throw new Error(`${cantSend} (Check your internet connection.)`);
-    }
-    if (!res.ok) throw new Error(cantSend);
-    const request = { email: address, at: new Date().toISOString() };
-    this.store.setSettings({ googleAccessRequest: request });
-    return request;
-  }
-
   emailSettings() {
     const account = this.googleAccount();
     const canStore = !!(this.secrets && this.secrets.available());
@@ -796,7 +772,6 @@ class Service {
         email: account ? account.email : '',
         expired: !!(account && account.expired),
         privacyUrl: privacyPolicyUrl(),
-        accessRequest: this.store.getSettings().googleAccessRequest || null,
       },
       supportEmail: SUPPORT_EMAIL,
     };

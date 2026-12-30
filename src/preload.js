@@ -33,7 +33,6 @@ contextBridge.exposeInMainWorld('api', {
   checkEmailSetup: call('checkEmailSetup'),
   skipEmailSetup: call('skipEmailSetup'),
   googleOffer: call('googleOffer'),
-  requestGoogleAccess: call('requestGoogleAccess'),
   cancelGoogleSignIn: call('cancelGoogleSignIn'),
   googleSignOut: call('googleSignOut'),
   sendEmail: call('sendEmail'),
