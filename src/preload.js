@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld('api', {
   launchDone: call('launchDone'),
   launchTimes: call('launchTimes'),
   copyLaunchTimes: call('copyLaunchTimes'),
+  about: call('about'),
+  openChromiumNotices: call('openChromiumNotices'),
   checkForUpdates: call('checkForUpdates'),
   installUpdate: call('installUpdate'),
   onUpdateStatus: (cb) => ipcRenderer.on('update-status', (_e, status) => cb(status)),
