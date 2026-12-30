@@ -19,10 +19,6 @@ const CONFIG_FILE = path.join(__dirname, '..', '..', 'google-oauth.config.json')
 // The privacy policy Google's sign-in screen also links to. The Email settings page shows it.
 const PRIVACY_POLICY_URL = 'https://routesheets.deliverytrainer.com/privacy';
 
-// While Google is still approving Sign in with Google, only Gmail addresses we have added can use
-// it. The set-up screen's "Ask to be added" button posts the address here; the website emails it
-// to support (see website/api/request-access.js).
-const ACCESS_REQUEST_URL = 'https://routesheets.deliverytrainer.com/api/request-access';
 const SUPPORT_EMAIL = 'support@deliverytrainer.com';
 
 const isPlaceholder = (v) => !v || /^YOUR[-_]/.test(v) || v.includes('YOUR-DOMAIN');
@@ -42,4 +38,4 @@ function loadGoogleConfig({ env = process.env, file = CONFIG_FILE } = {}) {
 /** The privacy policy link to show, or "" while it is still the placeholder. */
 const privacyPolicyUrl = () => (isPlaceholder(PRIVACY_POLICY_URL) ? '' : PRIVACY_POLICY_URL);
 
-module.exports = { CONFIG_FILE, PRIVACY_POLICY_URL, ACCESS_REQUEST_URL, SUPPORT_EMAIL, loadGoogleConfig, privacyPolicyUrl };
+module.exports = { CONFIG_FILE, PRIVACY_POLICY_URL, SUPPORT_EMAIL, loadGoogleConfig, privacyPolicyUrl };

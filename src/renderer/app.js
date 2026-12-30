@@ -24,9 +24,8 @@ const $ = (id) => document.getElementById(id);
 let S = null;
 const ui = { view: 'distribute', selected: null, sheetFilter: '', assocFilter: '', previewSeq: 0, sending: null, testing: false, googleBusy: false, emailSettings: null, emailDraft: null, releaseNotes: [], launchTimes: [], staleWarned: false, summaryId: null, summary: null, display: { theme: 'dark', textSize: 'normal', contrast: 'normal', frosted: false, frostedAvailable: false, frostedOn: false, textSizes: [] } };
 
-// The "set up your email first" screen and the "ask to be added" box (see the section near Email settings).
+// The "set up your email first" screen (see the section near Email settings).
 ui.setup = { from: '', password: '', apOpen: false, checking: false, error: '', done: false, testing: false, tested: '' };
-ui.access = { open: false, email: '', busy: false };
 
 const STATE_INFO = {
   ready: { label: 'Ready to send', tone: 'green' },
@@ -1603,7 +1602,7 @@ function setupCard() {
         h('div', {}, googleButton()),
         h('div', { class: 'field-hint' }, 'Opens Google in your web browser. Pick the Gmail account to send from and click Allow. The app can only send email. It cannot read your mail.'),
       ],
-    accessRequestBox());
+    googleWarningNote());
 
   const appPassword = h('div', { class: 'form' },
     h('ol', { class: 'steps' },
@@ -1685,48 +1684,13 @@ function setupDoneCard() {
 }
 
 /**
- * "Not an approved user yet?" While Google is still approving Sign in with Google, only Gmail
- * addresses we have added can use it. This sends us the address to add. It redraws itself, so it
- * also works inside a pop-up.
+ * Google is still reviewing Sign in with Google, so it shows a "Google hasn't verified this app"
+ * page first. Anyone can sign in; this tells them how to get past that page.
  */
-function accessRequestBox() {
-  const a = ui.access;
-  const box = h('div', { class: 'access-box' });
-  const send = async () => {
-    if (a.busy) return;
-    a.busy = true;
-    draw();
-    const r = await api.requestGoogleAccess(a.email);
-    a.busy = false;
-    if (r.ok) {
-      if (ui.emailSettings) ui.emailSettings.google.accessRequest = r.result;
-      a.open = false;
-      a.email = '';
-    } else {
-      toast(r.error, 'error');
-    }
-    draw();
-  };
-  function draw() {
-    const sent = ui.emailSettings && ui.emailSettings.google.accessRequest;
-    const kids = [h('div', {}, h('b', {}, 'Not an approved user yet? '), 'Google sign-in is new, so for now it only works for people we have added. Ask us and we will add your Gmail address.')];
-    if (a.open) {
-      const input = h('input', { class: 'input', type: 'email', placeholder: 'your.address@gmail.com', value: a.email, disabled: a.busy,
-        oninput: (e) => { a.email = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') send(); } });
-      kids.push(
-        h('div', { class: 'access-row' }, input, h('button', { class: 'btn primary', disabled: a.busy, onclick: send }, a.busy ? 'Sending…' : 'Send request')),
-        h('div', { class: 'field-hint' }, 'Type the Gmail address you want to send route sheets from. We will email you there when you are added. Until then, you can use the App Password way.'));
-      setTimeout(() => { if (!a.busy && document.contains(input) && document.activeElement !== input && !a.email) input.focus(); });
-    } else if (sent) {
-      kids.push(h('div', { class: 'access-sent' }, h('b', {}, '✓ Request sent'), ` for ${sent.email}. We will email you there when you are added. Until then, you can use the App Password way. `,
-        h('button', { class: 'link', onclick: () => { a.open = true; draw(); } }, 'Ask for a different address')));
-    } else {
-      kids.push(h('div', {}, h('button', { class: 'btn', onclick: () => { a.open = true; draw(); } }, 'Ask to be added')));
-    }
-    box.replaceChildren(...kids);
-  }
-  draw();
-  return box;
+function googleWarningNote() {
+  return h('div', { class: 'google-note' },
+    h('div', {}, h('b', {}, 'Google may show a warning first. '), 'If you see "Google hasn\'t verified this app", click ', h('b', {}, 'Advanced'), ', then ', h('b', {}, 'Go to Route Sheet Distributor'), '.'),
+    h('div', {}, 'Google puts the word "unsafe" next to that link for every app it is still reviewing. It does not mean something is wrong.'));
 }
 
 /** Once, for people who already send with an App Password: offers Sign in with Google. Keeping what they have is fine. */
@@ -1740,7 +1704,7 @@ async function checkGoogleOffer() {
     h('div', { class: 'modal-body' },
       h('p', { style: 'margin:0' }, 'You send route sheets from ', h('b', {}, r.result.sender), ' with an App Password. That keeps working, and you do not have to change anything.'),
       h('p', { class: 'muted', style: 'margin:0' }, 'If you like, you can switch to Sign in with Google. There is no password to make or paste. You can switch back any time in Email settings.'),
-      accessRequestBox()),
+      googleWarningNote()),
     h('div', { class: 'toolbar', style: 'justify-content:flex-end' },
       h('button', { class: 'btn primary', onclick: closeModal }, 'Keep what I have'),
       googleButton('Sign in with Google', async () => { closeModal(); await openEmailSettings(); googleSignIn(); }))));
@@ -1782,7 +1746,7 @@ function googleBox(s) {
     h('div', {}, googleButton()),
     h('div', { class: 'field-hint' }, 'Opens Google in your web browser. Pick the Gmail account to send from and click Allow. The app can only send email. It cannot read your mail.'),
     !s.canStorePassword ? h('div', { class: 'field-hint' }, "This computer can't store a sign-in securely, so this may not work here.") : null,
-    accessRequestBox(),
+    googleWarningNote(),
     g.privacyUrl ? h('div', { class: 'field-hint' }, h('a', { href: g.privacyUrl, target: '_blank' }, 'Privacy policy')) : null);
 }
 

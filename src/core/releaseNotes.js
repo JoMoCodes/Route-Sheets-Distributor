@@ -6,6 +6,15 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.15',
+    items: [
+      'Anyone can use "Sign in with Google" now. You no longer have to ask us to add you first.',
+      'The "Ask to be added" button is gone, because nobody needs it any more.',
+      'Google may show a page that says "Google hasn\'t verified this app". Click "Advanced", then "Go to Route Sheet Distributor". The app now tells you this next to the "Sign in with Google" button.',
+      'Google is still reviewing the app. Until it finishes, it shows that page to everyone.',
+    ],
+  },
+  {
     version: '1.5.13',
     items: [
       'The Email settings page now has a link to the privacy policy, which explains what Sign in with Google can and can\'t do with your account.',

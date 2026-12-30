@@ -1,7 +1,10 @@
 'use strict';
-// "Ask to be added": while Google is still approving Sign in with Google, only Gmail addresses
-// on our test list can use it. The app's set-up screen posts { email, appVersion } here, and this
-// emails the request to support through Resend. Nothing is stored.
+// "Ask to be added": app versions 1.5.9 to 1.5.14 have this button, from when only Gmail addresses
+// on our Google test list could use Sign in with Google. The Google app was published on
+// Dec 23 2026, so nobody needs adding any more, and the button is gone from 1.5.15. This stays so
+// the button in those older copies still works: they post { email, appVersion } here, and this
+// emails the request to support through Resend. Nothing is stored. It can be deleted once nobody
+// runs a version older than 1.5.15.
 //
 // Vercel environment variables:
 //   RESEND_API_KEY        required. Without it this answers 503 and the app tells the person to
@@ -32,8 +35,9 @@ async function handle({ method, body, env = process.env, fetch: fetchFn = fetch,
     `Asked on: ${now().toISOString()}`,
     appVersion ? `App version: ${appVersion}` : null,
     '',
-    'To add them: Google Cloud console > Google Auth Platform > Audience > Test users > Add users.',
-    'Then reply to this email to tell them they can sign in.',
+    'They are on an older version of the app. Sign in with Google is open to everyone now, so there is nothing to add.',
+    'Reply to this email to tell them they can sign in now. If Google says it "hasn\'t verified this app",',
+    'they click Advanced, then Go to Route Sheet Distributor.',
   ].filter((line) => line !== null).join('\n');
 
   let res;
