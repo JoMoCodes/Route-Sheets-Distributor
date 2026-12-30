@@ -6,6 +6,15 @@
 
 const RELEASE_NOTES = [
   {
+    version: '1.5.14',
+    items: [
+      'The app and its installer are now signed by Delivery Trainer LLC. Windows shows that name as the publisher instead of "Unknown publisher".',
+      'Nothing changes in how you use the app. Updates still arrive the same way, with the green "Restart to update" button.',
+      'From now on the app only accepts updates that are signed by Delivery Trainer LLC. This keeps anyone else from slipping in a fake update.',
+      'When you install on a new computer, Windows may still show its blue "Windows protected your PC" box for a while. Click "More info", then "Run anyway". It should go away as more people install the app.',
+    ],
+  },
+  {
     version: '1.5.13',
     items: [
       'The Email settings page now has a link to the privacy policy, which explains what Sign in with Google can and can\'t do with your account.',

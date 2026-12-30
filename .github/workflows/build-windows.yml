@@ -3,6 +3,7 @@ name: Build Windows app
 # Every push builds and tests the app and uploads the .exe files as a workflow artifact.
 # A push to main whose package.json version has no GitHub Release yet (or a pushed v* tag)
 # also publishes that release, which installed copies of the app pick up as an update.
+# Published files are signed as Delivery Trainer LLC (see the build step).
 
 on:
   push:
@@ -46,6 +47,13 @@ jobs:
 
   build:
     runs-on: windows-latest
+    env:
+      # Azure Artifact Signing. SIGN_PUBLISHER must be the exact "Common name" of the
+      # certificate profile; installed apps compare it with the signer of every update.
+      SIGN_PUBLISHER: Delivery Trainer LLC
+      SIGN_ENDPOINT: https://eus.codesigning.azure.net
+      SIGN_ACCOUNT: deliverytrainer-signing
+      SIGN_PROFILE: routesheets-public
     steps:
       - uses: actions/checkout@v5
 
@@ -77,18 +85,66 @@ jobs:
           node -e "require('fs').writeFileSync('google-oauth.config.json', JSON.stringify({ clientId: process.env.GOOGLE_OAUTH_CLIENT_ID, clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '' }, null, 2))"
           echo "Google sign-in details added."
 
+      # The .exe files are signed as Delivery Trainer LLC with Azure Artifact Signing, so Windows
+      # shows that name as the publisher. The Azure sign-in details are repository secrets.
+      # Signing happens on pushes and manual runs when the secrets exist. Pull request runs, forks
+      # and repositories without the secrets build unsigned files, which are never published.
       - name: Build installer and portable .exe
-        run: npx electron-builder --win nsis portable --publish never
+        id: build
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          args=(--win nsis portable --publish never)
+          if [ -z "$AZURE_TENANT_ID" ] || [ -z "$AZURE_CLIENT_ID" ] || [ -z "$AZURE_CLIENT_SECRET" ]; then
+            echo "::notice::The Azure signing secrets are not set; this build is not signed."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            echo "::notice::Pull request runs are not signed. The push run for the same commit is."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          else
+            args+=(
+              "-c.win.azureSignOptions.publisherName=$SIGN_PUBLISHER"
+              "-c.win.azureSignOptions.endpoint=$SIGN_ENDPOINT"
+              "-c.win.azureSignOptions.codeSigningAccountName=$SIGN_ACCOUNT"
+              "-c.win.azureSignOptions.certificateProfileName=$SIGN_PROFILE"
+            )
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          fi
+          npx electron-builder "${args[@]}"
+
+      # Installed copies of a signed version only accept an update whose signer has the same
+      # name, so a wrong or missing signature here would stop people from updating. Check it
+      # before anything can be published.
+      - name: Check the signature
+        if: steps.build.outputs.signed == 'true'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem dist\*.exe) + @(Get-ChildItem dist\win-unpacked\*.exe)
+          if ($files.Count -lt 3) { Write-Host "::error::Expected the installer, the portable .exe and the app .exe."; exit 1 }
+          foreach ($file in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid') { Write-Host "::error::$($file.Name) is not signed correctly: $($sig.Status) $($sig.StatusMessage)"; exit 1 }
+            $name = $sig.SignerCertificate.GetNameInfo('SimpleName', $false)
+            if ($name -cne $env:SIGN_PUBLISHER) { Write-Host "::error::$($file.Name) is signed by '$name', expected '$env:SIGN_PUBLISHER'."; exit 1 }
+            if ($null -eq $sig.TimeStamperCertificate) { Write-Host "::error::$($file.Name) has no timestamp, so its signature would stop being valid in a few days."; exit 1 }
+            Write-Host "$($file.Name): signed by $name"
+          }
+          $updateConfig = Get-Content dist\win-unpacked\resources\app-update.yml -Raw
+          if ($updateConfig -notmatch [regex]::Escape($env:SIGN_PUBLISHER)) { Write-Host "::error::app-update.yml does not name the publisher, so updates would not be checked."; exit 1 }
 
       # Releases are published here in one step (not by electron-builder, whose parallel
       # uploads can race each other). A release is published for a v* tag push, or for a
-      # push to main whose package.json version has no complete release yet.
+      # push to main whose package.json version has no complete release yet. Only signed
+      # builds are published.
       - name: Publish GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNED: ${{ steps.build.outputs.signed }}
         run: |
           tag="v$(node -p "require('./package.json').version")"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -99,6 +155,11 @@ jobs:
           elif [ "$GITHUB_REF" != "refs/heads/main" ] || [ "$GITHUB_EVENT_NAME" != "push" ]; then
             echo "Not a push to main or a version tag; nothing to publish."
             exit 0
+          fi
+
+          if [ "$SIGNED" != "true" ]; then
+            echo "::error::This build is not signed, so it was not published. Installed copies of a signed version refuse an unsigned update. Check the AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET repository secrets."
+            exit 1
           fi
 
           shopt -s nullglob
